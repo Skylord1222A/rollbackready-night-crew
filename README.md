@@ -1,0 +1,217 @@
+# RollbackReady — Night Crew
+
+**Know if you can undo tonight's deploy before 3am.**
+
+> Verdict first, everywhere: **SAFE / REVIEW / BLOCKED**
+>
+> **Rollback Reality Check** — compare the previous release vs the proposed release. Can the old version still run after the new version changes the environment?
+>
+> SAFE means the deterministic checks passed — it is not a guarantee. Missing evidence is never safe.
+
+Built for **WeMakeDevs Night Shift**.
+
+---
+
+## Who it is for
+
+- **Customer:** platform / SRE and SaaS teams deploying daily.
+- **Buyer:** Head of Engineering / Platform Lead.
+- **Revenue hypothesis (unvalidated):** $29 / repo / month. There are **no users, no revenue, no testimonials and no partnerships** — this is a hypothesis to be tested, not a claim.
+- **Distribution later:** GitHub App / CI check, morning report. Nothing of that is built here (no webhook or app scope).
+
+---
+
+## What it does — exactly 4 deterministic checks
+
+No scope creep: no Kubernetes, no cloud, no Postgres simulation, no OpenAPI, no webhook scope.
+
+| # | Check | What it detects | Typical verdict |
+|---|-------|-----------------|-----------------|
+| 1 | **Irreversible migration** | `DROP` / `RENAME` column or table, `NOT NULL` without a default | `BLOCKED` (destructive), `REVIEW` (tightening) |
+| 2 | **Env drift** | env var used in code but missing or renamed in `.env.example` | `REVIEW` / `BLOCKED` when the old code path would break |
+| 3 | **API break** | removed route or removed response field | `BLOCKED` (removed route), `REVIEW` (removed field) |
+| 4 | **Flag drift** | flag removed from config, code still checks it | `REVIEW` |
+
+Every finding carries an **evidence block**:
+
+- file + line (and snippet)
+- what changed
+- what still depends on it
+- why rollback fails at 3am
+- Tirion patch (only if safe; draft only, never auto-merged)
+- tests + Sonar status
+
+---
+
+## Agent loop
+
+```
+Omega Scanner (4 deterministic checks)
+   └─> Risk: dedupe + SAFE / REVIEW / BLOCKED (never upgrades; missing evidence never SAFE)
+         └─> Tirion: draft fixes for SAFE/REVIEW findings only
+               └─> Verifier: re-run tests + unmodified SonarQube gate in a sandbox copy
+                     ├─ passed  → draft patch kept as "verified" (draft only, no auto-merge)
+                     └─ failed  → patch quarantined + sandbox rolled back
+                           └─> Morning report (verdict first)
+```
+
+- **BLOCKED findings are never auto-fixed.** They carry a human-approval requirement and an expand-and-contract plan (expand the schema/API first, migrate, contract later).
+- **Tirion** writes patches under `runs/<timestamp>-<repo>/patches/` — drafts only. RollbackReady never merges, never pushes, never deploys to production.
+- **Verifier** copies the proposed snapshot to a temp sandbox, applies the draft patch there, runs `node --test` (when test files exist) and queries the SonarQube quality gate read-only. A fix is accepted only when tests pass **and** the Sonar gate passes. If tests are missing or Sonar is unconfigured, the status is `not_run` and the fix is **not** accepted — missing evidence is never treated as passed.
+- Failed fixes are quarantined under `runs/<timestamp>-<repo>/quarantine/` and the sandbox is restored to the pristine proposed snapshot.
+
+### Omega packages
+
+Only the allowed packages are used — **never** the `@omega` scope:
+
+- `@future-agi/omega-core` — run/record ids
+- `@future-agi/omega-sdk` — deterministic `evaluate` scoring of evidence completeness
+- `@future-agi/omega-memory` (`/stores`) — in-memory finding/run memory, idempotent writes keyed by `repo:commit:check:finding`
+
+> Node requirement: **Node 22.18+** for Omega. Verified locally on Node v26.13.1.
+> Note: importing the Omega SDK/core barrels is heavy (~45–65 s cold start per CLI process); this is a known cost of the current Omega packages and is documented as an honest limit.
+
+---
+
+## Trust model
+
+- **Draft fixes only, no auto-merge, no production deploy.**
+- **Secret redaction** happens before anything is written to logs, checkpoints, quarantine files or the morning report (`run.log`, `ledger.json`, `report.md`, `report.json`).
+- **Idempotency key:** `<repo>:<commit>:<check>:<stage>` for every step.
+- **Checkpoint ledger:** `runs/<timestamp>-<repo>/ledger.json` records each step start/completion and result.
+- **Kill / restart:** a killed run resumed against the same `--run-dir` skips completed steps, records the exact resume point, and produces zero duplicate findings.
+- **Timestamped runs:** every run lives in `runs/<timestamp>-<repo>/` with `run.log`, `ledger.json`, `patches/`, `quarantine/`, `report.md`, `report.json`.
+
+---
+
+## Morning report
+
+`report.md` (and `report.json`) contains, verdict first:
+
+1. **Verdict banner:** `SAFE TO DEPLOY` / `DEPLOY WITH CAUTION` / `DO NOT DEPLOY`
+2. **Rollback Confidence Score** with a transparent formula:
+
+   ```
+   clamp(100 - 40*BLOCKED - 15*REVIEW - 10*missing-evidence-checks - 10*quarantined-fixes, 0, 100)
+   ```
+
+   The report prints the substitution for the actual run (e.g. `clamp(100 - 40*1 - 15*0 - 10*0 - 10*0, 0, 100) = 60`).
+3. **3 buckets:** Fixed (verified draft patches) / Blocked (never auto-fixed) / Needs Human
+4. **Missing evidence** section (if any) — never safe
+5. **Shift proof footer:** duration, resumes (+ resume points), checks run, duplicates removed, redactions, SonarQube gate link/status
+
+---
+
+## Setup
+
+Requirements: Node **22.18+** (check with `node -v`).
+
+```powershell
+cd rollbackready-night-crew
+npm install
+Copy-Item .env.example .env   # fill in only if you want the real SonarQube gate queried
+```
+
+`.env.example` documents every variable (placeholders only, no hardcoded secrets):
+
+| Variable | Purpose |
+|----------|---------|
+| `SONAR_HOST_URL` | SonarQube host, queried read-only |
+| `SONAR_TOKEN` | read-only token |
+| `SONAR_PROJECT_KEY` | project key |
+| `ROLLBACKREADY_RUNS_DIR` | where timestamped runs/ logs are written (default `runs`) |
+| `ROLLBACKREADY_KILL_AT` | test-only kill hook: `<repo>:<commit>:<check>:<stage>` |
+
+If the Sonar variables are blank, the gate is recorded as `not_run` (`unconfigured`) — never as passed.
+
+### CLI
+
+```powershell
+node src/cli.js seeded --list
+node src/cli.js seeded --case case-01-drop-column
+node src/cli.js seeded --case case-11-kill-resume --run-dir runs/demo-run
+node src/cli.js check --repo my-saas --commit abc123 --previous <dir|git-ref> --proposed <dir|git-ref>
+```
+
+Options: `--runs-dir <dir>`, `--run-dir <dir>`, `--json`, `--quiet`.
+Exit code `0` = run completed, `1` = error.
+
+### 3-minute pull-plug demo
+
+```powershell
+# 1. A destructive migration: BLOCKED, never auto-fixed, human plan shown
+node src/cli.js seeded --case case-01-drop-column
+
+# 2. A renamed env var: REVIEW + Tirion draft fix verified by tests
+node src/cli.js seeded --case case-04-env-renamed
+
+# 3. Kill mid-run, then resume the exact step with zero duplicates
+$env:ROLLBACKREADY_KILL_AT = 'demo:abc123:env:verify'
+node src/cli.js seeded --case case-11-kill-resume --run-dir runs/demo-resume
+$env:ROLLBACKREADY_KILL_AT = ''
+node src/cli.js seeded --case case-11-kill-resume --run-dir runs/demo-resume
+```
+
+> Note: each CLI invocation pays the Omega cold-import cost (~45–65 s), so keep the live demo to two or three invocations. The seeded test for case 11 shows the kill/resume sequence end to end.
+
+---
+
+## Tests — 12 seeded cases
+
+```powershell
+npm test        # node --test test/
+```
+
+| Case | Seeded fixture | Asserted outcome |
+|------|----------------|------------------|
+| 1 | `case-01-drop-column` | DROP COLUMN → `BLOCKED`, never auto-fixed |
+| 2 | `case-02-add-column-null` | ADD COLUMN nullable → `SAFE` |
+| 3 | `case-03-missing-env` | Missing env → `REVIEW`/`BLOCKED` + full evidence block |
+| 4 | `case-04-env-renamed` | Renamed env stale consumer → `REVIEW` + verified Tirion draft fix |
+| 5 | `case-05-route-removed` | Removed route → `BLOCKED` |
+| 6 | `case-06-field-removed` | Removed response field → `REVIEW` + verified Tirion draft restore |
+| 7 | `case-07-flag-removed` | Flag removed, code still checks it → `REVIEW` + verified Tirion draft fix |
+| 8 | `case-08-secret-redaction` | Secret-like value redacted in findings, logs, checkpoints and report |
+| 9 | `case-09-duplicate-finding` | Duplicate finding deduplicated |
+| 10 | `case-10-bad-fix-tests` | Bad Tirion fix rejected by tests, quarantined and rolled back |
+| 10b | `case-10b-bad-fix-sonar` | Bad Tirion fix rejected by unmodified Sonar gate, quarantined and rolled back |
+| 11 | `case-11-kill-resume` | Kill/restart resumes exact step with zero duplicates (spawns the CLI twice) |
+| 12 | `case-12-clean` | Clean repo → `SAFE` |
+
+Plus two meta-tests: the seeded suite covers all 12 required cases, and only allowed `@future-agi/omega-*` packages are imported (never `@omega` scope).
+
+**Last local run:** 15 tests, 15 pass, 0 fail, exit code `0` (≈201 s total, dominated by Omega imports in case 11's two CLI spawns).
+
+> On Windows, the tests spawn `node --test` inside sandbox copies; if your shell sandbox blocks child processes (`spawn EPERM`), run the suite outside the sandbox.
+
+---
+
+## Honest limits
+
+- **Deterministic pattern checks, not full parsers.** The four checks use line-oriented regex/heuristic analysis of snapshot files (SQL migration files, `.env.example`, route/response definitions, flag config). They are intentionally narrow and will miss indirect or dynamically constructed cases.
+- **SAFE is not a guarantee.** It means the four checks ran on complete evidence and found no SAFE/REVIEW/BLOCKED risk. Anything unmodeled is out of scope.
+- **Missing evidence is never safe.** Missing test files, unconfigured SonarQube, or incomplete evidence blocks downgrade or block; they never count as passing.
+- **SonarQube gate:** read-only query of `/api/qualitygates/project_status`. No Sonar configuration is shipped or modified; with blank env vars the status is `not_run`. The seeded tests use a deterministic stub gate, not a live SonarQube Cloud project.
+- **No live GitHub App, CI check, webhook or hosted service.** Distribution is a later step.
+- **Snapshot ingestion:** `check` loads a directory or a git ref via `git ls-tree`/`git show`; the seeded cases use in-memory fixture snapshots, not real repositories.
+- **Omega memory is in-process** (`InMemoryMemoryStore`); it is not persisted across processes beyond the ledger files on disk.
+- **Cold start:** Omega core/SDK imports take ~45–65 s per CLI process on this machine; the check logic itself takes milliseconds.
+- **The 6h+ unattended Night Shift run has not been started yet** (explicitly out of scope for this step).
+
+---
+
+## Project layout
+
+```
+rollbackready-night-crew/
+├─ package.json            # scripts: test, demo, check; Omega deps only
+├─ .env.example            # placeholders only
+├─ src/
+│  ├─ cli.js               # seeded + check commands
+│  ├─ checks/              # migration.js, env.js, api.js, flag.js, index.js
+│  ├─ core/                # snapshot, hash, redact, ledger, risk, findings, tirion, verifier, sonarGate, report, loop
+│  ├─ omega/adapter.js     # thin adapter over the three Omega packages
+│  └─ seeded/cases.js      # 13 seeded fixtures (12 required + 10b Sonar variant)
+├─ test/seeded-cases.test.mjs
+└─ runs/                   # runtime output (run dirs gitignored, runs/.gitkeep kept)
+```

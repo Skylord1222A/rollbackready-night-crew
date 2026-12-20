@@ -1,0 +1,20 @@
+{
+  "name": "rollbackready-night-crew",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "RollbackReady — Night Crew: Know if you can undo tonight's deploy before 3am.",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "demo": "node src/cli.js seeded --case case-04-env-renamed",
+    "check": "node src/cli.js check"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "^1.8.3",
+    "@future-agi/omega-sdk": "^1.8.3",
+    "@future-agi/omega-memory": "^1.8.3"
+  }
+}
