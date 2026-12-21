@@ -1,0 +1,312 @@
+{
+  "kind": "night",
+  "repo": "rollbackready-night-crew",
+  "commit": "f0e9d391cc5fc75fa989a01b5d7c26e980f3f461",
+  "runId": "night-6h-20261221",
+  "verdict": "BLOCKED",
+  "banner": "DO NOT DEPLOY",
+  "score": 0,
+  "scoreInfo": {
+    "score": 0,
+    "raw": -200,
+    "terms": [
+      {
+        "label": "base",
+        "delta": 100
+      },
+      {
+        "label": "BLOCKED findings (4 x -40)",
+        "delta": -160
+      },
+      {
+        "label": "REVIEW findings (8 x -15)",
+        "delta": -120
+      },
+      {
+        "label": "checks with missing evidence (0 x -10)",
+        "delta": 0
+      },
+      {
+        "label": "quarantined/rolled-back fixes (2 x -10)",
+        "delta": -20
+      }
+    ],
+    "counts": {
+      "blocked": 4,
+      "review": 8,
+      "missing": 0,
+      "quarantined": 2
+    }
+  },
+  "buckets": {
+    "fixed": [
+      "env:PAYMENTS_API_URL",
+      "api:GET /api/orders/:id:field:total",
+      "flag:legacy_payments",
+      "env:PAYMENTS_API_URL"
+    ],
+    "blocked": [
+      "migration:db/migrations/002_drop_legacy_code.sql:2:drop_column",
+      "env:SENTRY_DSN",
+      "api:DELETE /api/orders/:id:route_removed",
+      "env:SHARED_MISSING_URL"
+    ],
+    "needsHuman": [
+      "env:FEATURE_TIMEOUT_MS",
+      "env:STRIPE_API_KEY",
+      "env:OLD_QUEUE_URL",
+      "env:PAYMENTS_API_URL"
+    ]
+  },
+  "findings": [
+    {
+      "id": "migration:db/migrations/002_drop_legacy_code.sql:2:drop_column",
+      "check": "migration",
+      "verdict": "BLOCKED",
+      "title": "Irreversible migration: DROP COLUMN orders.legacy_code",
+      "file": "db/migrations/002_drop_legacy_code.sql",
+      "line": 2,
+      "testsStatus": "not_run",
+      "sonarStatus": "not_run",
+      "rolledBack": false,
+      "tirionPatches": []
+    },
+    {
+      "id": "env:FEATURE_TIMEOUT_MS",
+      "check": "env",
+      "verdict": "REVIEW",
+      "title": "Env drift: FEATURE_TIMEOUT_MS used in code but missing from .env.example",
+      "file": "src/feature.js",
+      "line": 1,
+      "testsStatus": "not_run",
+      "sonarStatus": "not_run",
+      "rolledBack": false,
+      "tirionPatches": []
+    },
+    {
+      "id": "env:SENTRY_DSN",
+      "check": "env",
+      "verdict": "BLOCKED",
+      "title": "Env drift: SENTRY_DSN used in code but missing from .env.example",
+      "file": "src/telemetry.js",
+      "line": 2,
+      "testsStatus": "not_run",
+      "sonarStatus": "not_run",
+      "rolledBack": false,
+      "tirionPatches": []
+    },
+    {
+      "id": "env:PAYMENTS_API_URL",
+      "check": "env",
+      "verdict": "REVIEW",
+      "title": "Env drift: PAYMENTS_API_URL renamed to PAYMENT_API_URL in .env.example, code still reads PAYMENTS_API_URL",
+      "file": "src/payments.js",
+      "line": 2,
+      "testsStatus": "passed",
+      "sonarStatus": "passed",
+      "rolledBack": false,
+      "tirionPatches": [
+        {
+          "id": "patch-env-ea98e8bcbc",
+          "status": "verified",
+          "draft": true,
+          "patchFile": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221\\patches\\patch-env-ea98e8bcbc.patch",
+          "file": "src/payments.js"
+        }
+      ]
+    },
+    {
+      "id": "api:DELETE /api/orders/:id:route_removed",
+      "check": "api",
+      "verdict": "BLOCKED",
+      "title": "API break: route removed — DELETE /api/orders/:id",
+      "file": "src/routes.js",
+      "line": 7,
+      "testsStatus": "not_run",
+      "sonarStatus": "not_run",
+      "rolledBack": false,
+      "tirionPatches": []
+    },
+    {
+      "id": "api:GET /api/orders/:id:field:total",
+      "check": "api",
+      "verdict": "REVIEW",
+      "title": "API break: response field removed — GET /api/orders/:id → total",
+      "file": "src/routes.js",
+      "line": 4,
+      "testsStatus": "passed",
+      "sonarStatus": "passed",
+      "rolledBack": false,
+      "tirionPatches": [
+        {
+          "id": "patch-api-ab4ae33d43",
+          "status": "verified",
+          "draft": true,
+          "patchFile": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221\\patches\\patch-api-ab4ae33d43.patch",
+          "file": "src/routes.js"
+        }
+      ]
+    },
+    {
+      "id": "flag:legacy_payments",
+      "check": "flag",
+      "verdict": "REVIEW",
+      "title": "Flag drift: legacy_payments removed from flag definitions, code still checks it",
+      "file": "src/checkout.js",
+      "line": 4,
+      "testsStatus": "passed",
+      "sonarStatus": "passed",
+      "rolledBack": false,
+      "tirionPatches": [
+        {
+          "id": "patch-flag-7cdd4cd959",
+          "status": "verified",
+          "draft": true,
+          "patchFile": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221\\patches\\patch-flag-7cdd4cd959.patch",
+          "file": "src/checkout.js"
+        }
+      ]
+    },
+    {
+      "id": "env:STRIPE_API_KEY",
+      "check": "env",
+      "verdict": "REVIEW",
+      "title": "Env drift: STRIPE_API_KEY used in code but missing from .env.example",
+      "file": "src/billing.js",
+      "line": 2,
+      "testsStatus": "not_run",
+      "sonarStatus": "not_run",
+      "rolledBack": false,
+      "tirionPatches": []
+    },
+    {
+      "id": "env:SHARED_MISSING_URL",
+      "check": "env",
+      "verdict": "BLOCKED",
+      "title": "Env drift: SHARED_MISSING_URL used in code but missing from .env.example",
+      "file": "src/a.js",
+      "line": 1,
+      "testsStatus": "not_run",
+      "sonarStatus": "not_run",
+      "rolledBack": false,
+      "tirionPatches": []
+    },
+    {
+      "id": "env:OLD_QUEUE_URL",
+      "check": "env",
+      "verdict": "REVIEW",
+      "title": "Env drift: OLD_QUEUE_URL renamed to QUEUE_URL in .env.example, code still reads OLD_QUEUE_URL",
+      "file": "src/queue.js",
+      "line": 2,
+      "testsStatus": "failed",
+      "sonarStatus": "passed",
+      "rolledBack": true,
+      "tirionPatches": [
+        {
+          "id": "patch-env-8dae1eb039",
+          "status": "quarantined",
+          "draft": true,
+          "patchFile": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221\\patches\\patch-env-8dae1eb039.patch",
+          "file": "src/queue.js"
+        }
+      ]
+    },
+    {
+      "id": "env:PAYMENTS_API_URL",
+      "check": "env",
+      "verdict": "REVIEW",
+      "title": "Env drift: PAYMENTS_API_URL renamed to PAYMENT_API_URL in .env.example, code still reads PAYMENTS_API_URL",
+      "file": "src/payments.js",
+      "line": 2,
+      "testsStatus": "passed",
+      "sonarStatus": "failed",
+      "rolledBack": true,
+      "tirionPatches": [
+        {
+          "id": "patch-env-800eb2fa4a",
+          "status": "quarantined",
+          "draft": true,
+          "patchFile": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221\\patches\\patch-env-800eb2fa4a.patch",
+          "file": "src/payments.js"
+        }
+      ]
+    },
+    {
+      "id": "env:PAYMENTS_API_URL",
+      "check": "env",
+      "verdict": "REVIEW",
+      "title": "Env drift: PAYMENTS_API_URL renamed to PAYMENT_API_URL in .env.example, code still reads PAYMENTS_API_URL",
+      "file": "src/payments.js",
+      "line": 2,
+      "testsStatus": "passed",
+      "sonarStatus": "passed",
+      "rolledBack": false,
+      "tirionPatches": [
+        {
+          "id": "patch-env-b4a6a49acc",
+          "status": "verified",
+          "draft": true,
+          "patchFile": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221\\patches\\patch-env-b4a6a49acc.patch",
+          "file": "src/payments.js"
+        }
+      ]
+    }
+  ],
+  "insufficientEvidence": [],
+  "duplicatesRemoved": 276,
+  "duplicateFindings": 276,
+  "duplicatePatches": 138,
+  "duplicateCandidates": 24,
+  "patches": {
+    "total": 6,
+    "verified": 4,
+    "quarantined": 2,
+    "draftOnly": true
+  },
+  "quarantined": [
+    {
+      "patchId": "patch-env-8dae1eb039",
+      "findingId": "env:OLD_QUEUE_URL",
+      "findingKey": "seeded-10:seed10commit:env:OLD_QUEUE_URL",
+      "file": "src/queue.js",
+      "quarantineFile": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221\\quarantine\\patch-env-8dae1eb039.json",
+      "rolledBack": true
+    },
+    {
+      "patchId": "patch-env-800eb2fa4a",
+      "findingId": "env:PAYMENTS_API_URL",
+      "findingKey": "seeded-10b:seed10bcommit:env:PAYMENTS_API_URL",
+      "file": "src/payments.js",
+      "quarantineFile": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221\\quarantine\\patch-env-800eb2fa4a.json",
+      "rolledBack": true
+    }
+  ],
+  "schedule": {
+    "durationMs": 21600000,
+    "intervalMs": 900000,
+    "plannedCycles": 24,
+    "hours": 6,
+    "minutes": 0,
+    "intervalMinutes": 15
+  },
+  "cyclesCompleted": 24,
+  "cyclesPlanned": 24,
+  "startedAt": "2026-12-21T00:28:08.903Z",
+  "endedAt": "2026-12-21T06:28:09.051Z",
+  "durationMs": 21600148,
+  "resumes": 0,
+  "resumePoints": [],
+  "redactions": 2,
+  "checksRun": [
+    "migration",
+    "env",
+    "api",
+    "flag"
+  ],
+  "sonarLink": "stub://sonarqube/quality-gate (seeded fixtures)",
+  "sonarMode": "seeded: stub gate; self-check: live gate (unmodified, read-only)",
+  "runDir": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221",
+  "reportFile": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221\\report.md",
+  "logFile": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221\\run.log",
+  "ledgerFile": "C:\\Users\\hp\\rollbackready-night-crew\\runs\\night-6h-20261221\\ledger.json"
+}
