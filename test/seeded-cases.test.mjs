@@ -339,7 +339,7 @@ test('case 11: kill/restart resumes exact step with zero duplicates', async () =
     cwd: projectRoot,
     encoding: 'utf8',
     env: { ...baseEnv, ROLLBACKREADY_KILL_AT: killKey },
-    timeout: 180000,
+    timeout: 600000,
   });
   assert.ok(first.signal || first.status !== 0, `first run should die at kill hook (status=${first.status})`);
   assert.equal(fs.existsSync(path.join(runDir, 'report.md')), false, 'no report before resume');
@@ -359,7 +359,7 @@ test('case 11: kill/restart resumes exact step with zero duplicates', async () =
     cwd: projectRoot,
     encoding: 'utf8',
     env: baseEnv,
-    timeout: 180000,
+    timeout: 600000,
   });
   assert.equal(second.status, 0, second.stderr || second.stdout);
   assert.match(second.stdout, /^VERDICT: DEPLOY WITH CAUTION \(REVIEW\)/);

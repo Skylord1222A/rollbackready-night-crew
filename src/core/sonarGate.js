@@ -2,8 +2,14 @@ import { nowIso } from './hash.js';
 
 // The Verifier queries the SonarQube quality gate read-only. The gate is never
 // modified or reconfigured by RollbackReady ("unmodified SonarQube gate").
+function trimTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end -= 1;
+  return value.slice(0, end);
+}
+
 export function createSonarGate(env = process.env) {
-  const host = String(env.SONAR_HOST_URL || '').replace(/\/+$/, '');
+  const host = trimTrailingSlashes(String(env.SONAR_HOST_URL || ''));
   const token = String(env.SONAR_TOKEN || '');
   const projectKey = String(env.SONAR_PROJECT_KEY || '');
 

@@ -8,9 +8,33 @@ export function migrationFiles(files) {
 }
 
 function stripComments(sql) {
-  return sql
-    .replace(/--[^\n]*/g, (m) => ' '.repeat(m.length))
-    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    if (sql[i] === '-' && sql[i + 1] === '-') {
+      while (i < sql.length && sql[i] !== '\n') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (sql[i] === '/' && sql[i + 1] === '*') {
+      out += '  ';
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) {
+        out += sql[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      if (i < sql.length) {
+        out += '  ';
+        i += 2;
+      }
+      continue;
+    }
+    out += sql[i];
+    i += 1;
+  }
+  return out;
 }
 
 function splitStatements(text) {
@@ -52,8 +76,8 @@ const PATTERNS = [
   },
   {
     kind: 'not_null_without_default',
-    re: /\bALTER\s+TABLE\s+([`"\w.]+)\s+ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([`"\w.]+)\s+[^;]*?\bNOT\s+NULL\b/i,
-    accept: (_m, sql) => !/\bDEFAULT\b/i.test(sql),
+    re: /\bALTER\s+TABLE\s+([`"\w.]+)\s+ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([`"\w.]+)/i,
+    accept: (_m, sql) => /\bNOT\s+NULL\b/i.test(sql) && !/\bDEFAULT\b/i.test(sql),
   },
   {
     kind: 'not_null_without_default',

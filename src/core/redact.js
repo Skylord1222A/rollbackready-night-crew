@@ -53,19 +53,20 @@ export function redactText(input) {
   return { text, count };
 }
 
-export function redactDeep(value, counter = { count: 0 }) {
+export function redactDeep(value, counter = null) {
+  const state = counter ?? { count: 0 };
   if (typeof value === 'string') {
     const r = redactText(value);
-    counter.count += r.count;
+    state.count += r.count;
     return r.text;
   }
-  if (Array.isArray(value)) return value.map((item) => redactDeep(item, counter));
+  if (Array.isArray(value)) return value.map((item) => redactDeep(item, state));
   if (value && typeof value === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(value)) {
       const rk = redactText(k);
-      counter.count += rk.count;
-      out[rk.text] = redactDeep(v, counter);
+      state.count += rk.count;
+      out[rk.text] = redactDeep(v, state);
     }
     return out;
   }

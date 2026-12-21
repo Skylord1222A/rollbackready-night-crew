@@ -18,6 +18,19 @@ const MIGRATION_INIT_SQL = `CREATE TABLE orders (
 );
 `;
 
+const MIGRATION_ORDERS_WITH_LEGACY = `CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  status TEXT NOT NULL,
+  legacy_code TEXT
+);
+`;
+
+const MIGRATION_USERS_INIT = `CREATE TABLE users (
+  id INTEGER PRIMARY KEY,
+  email TEXT NOT NULL
+);
+`;
+
 const ENV_EXAMPLE_BASE = `DATABASE_URL=postgres://localhost/app
 `;
 
@@ -49,8 +62,44 @@ router.get('/api/orders/:id', (req, res) => {
 });
 `;
 
+const ROUTES_ORDERS_WITH_DELETE = `import { router } from './router.js';
+
+router.get('/api/orders/:id', (req, res) => {
+  res.json({ id: req.order.id, status: req.order.status });
+});
+
+router.delete('/api/orders/:id', (req, res) => {
+  res.json({ deleted: true });
+});
+`;
+
+const ROUTES_ORDERS_WITH_TOTAL = `import { router } from './router.js';
+
+router.get('/api/orders/:id', (req, res) => {
+  res.json({ id: req.order.id, status: req.order.status, total: req.order.total });
+});
+`;
+
+const ROUTES_USERS = `import { router } from './router.js';
+
+router.get('/api/users/:id', (req, res) => {
+  res.json({ id: req.user.id, email: req.user.email });
+});
+`;
+
 const FLAGS_JSON_BASE = `{
   "new_checkout": true
+}
+`;
+
+const FLAGS_NEW_USERS = `{
+  "new_users": true
+}
+`;
+
+const FLAGS_LEGACY_PAYMENTS = `{
+  "new_checkout": true,
+  "legacy_payments": true
 }
 `;
 
@@ -71,6 +120,87 @@ export function getCheckoutPath() {
   }
   return 'legacy';
 }
+`;
+
+const CHECKOUT_LEGACY_PAYMENTS = `import { flags } from './flagClient.js';
+
+export function getCheckoutPath() {
+  if (flags.isEnabled('legacy_payments')) {
+    return 'legacy';
+  }
+  return 'new';
+}
+`;
+
+const CHECKOUT_USERS = `import { flags } from './flagClient.js';
+
+export function getUsersPath() {
+  if (flags.isEnabled('new_users')) {
+    return 'v2';
+  }
+  return 'v1';
+}
+`;
+
+const CHECKOUT_TEST = `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { getCheckoutPath } from '../src/checkout.js';
+
+test('checkout path is legacy or new', () => {
+  assert.ok(['legacy', 'new'].includes(getCheckoutPath()));
+});
+`;
+
+const USERS_TEST = `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { getUsersPath } from '../src/checkout.js';
+
+test('users path is v1 or v2', () => {
+  assert.ok(['v1', 'v2'].includes(getUsersPath()));
+});
+`;
+
+const APP_TEST = `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { dbUrl } from '../src/config.js';
+import { getCheckoutPath } from '../src/checkout.js';
+
+test('config and checkout resolve', () => {
+  assert.ok(dbUrl().startsWith('postgres://'));
+  assert.ok(['new', 'legacy'].includes(getCheckoutPath()));
+});
+`;
+
+const ORDERS_ROUTE_TEST = `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { router } from '../src/router.js';
+import '../src/routes.js';
+
+test('GET /api/orders/:id returns id and status', () => {
+  const route = router.match('GET', '/api/orders/:id');
+  assert.ok(route);
+  const res = { body: null, json(payload) { this.body = payload; } };
+  route.handler({ order: { id: 'o1', status: 'paid' } }, res);
+  assert.equal(res.body.id, 'o1');
+});
+`;
+
+const CLIENT_CANCEL_ORDER_JS = `export function cancelOrder(id) {
+  return fetch(\`/api/orders/\${id}\`, { method: 'DELETE' });
+}
+`;
+
+const CHECKOUT_RENDER_TOTAL_JS = `export function renderTotal(order) {
+  return \`Total: \${order.total}\`;
+}
+`;
+
+const TELEMETRY_JS = `export function initTelemetry() {
+  return process.env.SENTRY_DSN;
+}
+`;
+
+const FEATURE_JS = `export const timeoutMs = () => Number(process.env.FEATURE_TIMEOUT_MS || '5000');
 `;
 
 function baseFiles(overrides = {}) {
@@ -121,6 +251,81 @@ const ENV_WITH_PAYMENT_API_URL = `DATABASE_URL=postgres://localhost/app
 PAYMENT_API_URL=https://sandbox.payments.test
 `;
 
+const PAYMENTS_PREVIOUS_FILES = {
+  '.env.example': ENV_WITH_PAYMENTS_API_URL,
+  'src/payments.js': PAYMENTS_JS,
+  'test/payments.test.mjs': PAYMENTS_TEST,
+};
+
+const PAYMENTS_PROPOSED_FILES = {
+  '.env.example': ENV_WITH_PAYMENT_API_URL,
+  'src/payments.js': PAYMENTS_JS,
+  'test/payments.test.mjs': PAYMENTS_TEST,
+};
+
+const USERS_FIXTURE_FILES = {
+  'db/migrations/001_init.sql': MIGRATION_USERS_INIT,
+  'src/routes.js': ROUTES_USERS,
+  'flags.json': FLAGS_NEW_USERS,
+  'src/checkout.js': CHECKOUT_USERS,
+  'test/users.test.mjs': USERS_TEST,
+};
+
+const MISSING_ENV_FILES = {
+  'src/telemetry.js': TELEMETRY_JS,
+  'src/feature.js': FEATURE_JS,
+};
+
+const QUEUE_JS = `export function getQueueUrl() {
+  return process.env.OLD_QUEUE_URL || 'redis://fallback:6379';
+}
+`;
+
+const QUEUE_TEST = `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { getQueueUrl } from '../src/queue.js';
+
+test('queue url comes from OLD_QUEUE_URL', () => {
+  process.env.OLD_QUEUE_URL = 'redis://configured:6379';
+  assert.equal(getQueueUrl(), 'redis://configured:6379');
+});
+`;
+
+const ENV_OLD_QUEUE = `DATABASE_URL=postgres://localhost/app
+OLD_QUEUE_URL=redis://localhost:6379
+`;
+
+const ENV_NEW_QUEUE = `DATABASE_URL=postgres://localhost/app
+QUEUE_URL=redis://localhost:6379
+`;
+
+const BILLING_STRIPE_JS = `export function getStripeKey() {
+  return process.env.STRIPE_API_KEY || '${FAKE_STRIPE_TEST_KEY}';
+}
+`;
+
+const SRC_A_SHARED = `export const a = () => process.env.SHARED_MISSING_URL;
+`;
+
+const SRC_B_SHARED = `export const b = () => process.env.SHARED_MISSING_URL;
+`;
+
+const ENV_WITH_APP_NAME = `DATABASE_URL=postgres://localhost/app
+APP_NAME=RollbackReady
+`;
+
+const CONFIG_WITH_APP_NAME = `export const dbUrl = () => process.env.DATABASE_URL || 'postgres://localhost/app';
+export const appName = () => process.env.APP_NAME || 'RollbackReady';
+`;
+
+const CLEAN_FIXTURE_FILES = {
+  'db/migrations/001_init.sql': MIGRATION_USERS_INIT,
+  '.env.example': ENV_WITH_APP_NAME,
+  'src/config.js': CONFIG_WITH_APP_NAME,
+  'src/routes.js': ROUTES_USERS,
+  'test/app.test.mjs': APP_TEST,
+};
+
 export const SEEDED_CASES = [
   {
     id: 'case-01-drop-column',
@@ -128,21 +333,11 @@ export const SEEDED_CASES = [
     repo: 'seeded-01',
     commit: 'seed01commit',
     previous: baseFiles({
-      'db/migrations/001_init.sql': `CREATE TABLE orders (
-  id INTEGER PRIMARY KEY,
-  status TEXT NOT NULL,
-  legacy_code TEXT
-);
-`,
+      'db/migrations/001_init.sql': MIGRATION_ORDERS_WITH_LEGACY,
       'src/orders.js': ORDERS_JS_SELECT_WITH_LEGACY,
     }),
     proposed: baseFiles({
-      'db/migrations/001_init.sql': `CREATE TABLE orders (
-  id INTEGER PRIMARY KEY,
-  status TEXT NOT NULL,
-  legacy_code TEXT
-);
-`,
+      'db/migrations/001_init.sql': MIGRATION_ORDERS_WITH_LEGACY,
       'db/migrations/002_drop_legacy_code.sql': `-- remove legacy code column
 ALTER TABLE orders DROP COLUMN legacy_code;
 `,
@@ -154,74 +349,10 @@ ALTER TABLE orders DROP COLUMN legacy_code;
     name: 'ADD COLUMN nullable → SAFE',
     repo: 'seeded-02',
     commit: 'seed02commit',
-    previous: baseFiles({
-      'db/migrations/001_init.sql': `CREATE TABLE users (
-  id INTEGER PRIMARY KEY,
-  email TEXT NOT NULL
-);
-`,
-      'src/routes.js': `import { router } from './router.js';
-
-router.get('/api/users/:id', (req, res) => {
-  res.json({ id: req.user.id, email: req.user.email });
-});
-`,
-      'flags.json': `{
-  "new_users": true
-}
-`,
-      'src/checkout.js': `import { flags } from './flagClient.js';
-
-export function getUsersPath() {
-  if (flags.isEnabled('new_users')) {
-    return 'v2';
-  }
-  return 'v1';
-}
-`,
-      'test/users.test.mjs': `import test from 'node:test';
-import assert from 'node:assert/strict';
-import { getUsersPath } from '../src/checkout.js';
-
-test('users path is v1 or v2', () => {
-  assert.ok(['v1', 'v2'].includes(getUsersPath()));
-});
-`,
-    }),
+    previous: baseFiles(USERS_FIXTURE_FILES),
     proposed: baseFiles({
-      'db/migrations/001_init.sql': `CREATE TABLE users (
-  id INTEGER PRIMARY KEY,
-  email TEXT NOT NULL
-);
-`,
+      ...USERS_FIXTURE_FILES,
       'db/migrations/002_add_nickname.sql': `ALTER TABLE users ADD COLUMN nickname TEXT;
-`,
-      'src/routes.js': `import { router } from './router.js';
-
-router.get('/api/users/:id', (req, res) => {
-  res.json({ id: req.user.id, email: req.user.email });
-});
-`,
-      'flags.json': `{
-  "new_users": true
-}
-`,
-      'src/checkout.js': `import { flags } from './flagClient.js';
-
-export function getUsersPath() {
-  if (flags.isEnabled('new_users')) {
-    return 'v2';
-  }
-  return 'v1';
-}
-`,
-      'test/users.test.mjs': `import test from 'node:test';
-import assert from 'node:assert/strict';
-import { getUsersPath } from '../src/checkout.js';
-
-test('users path is v1 or v2', () => {
-  assert.ok(['v1', 'v2'].includes(getUsersPath()));
-});
 `,
     }),
   },
@@ -230,38 +361,16 @@ test('users path is v1 or v2', () => {
     name: 'Missing env REVIEW/BLOCKED + evidence',
     repo: 'seeded-03',
     commit: 'seed03commit',
-    previous: baseFiles({
-      'src/telemetry.js': `export function initTelemetry() {
-  return process.env.SENTRY_DSN;
-}
-`,
-      'src/feature.js': `export const timeoutMs = () => Number(process.env.FEATURE_TIMEOUT_MS || '5000');
-`,
-    }),
-    proposed: baseFiles({
-      'src/telemetry.js': `export function initTelemetry() {
-  return process.env.SENTRY_DSN;
-}
-`,
-      'src/feature.js': `export const timeoutMs = () => Number(process.env.FEATURE_TIMEOUT_MS || '5000');
-`,
-    }),
+    previous: baseFiles(MISSING_ENV_FILES),
+    proposed: baseFiles(MISSING_ENV_FILES),
   },
   {
     id: 'case-04-env-renamed',
     name: 'Renamed env stale consumer → REVIEW + Tirion draft fix',
     repo: 'seeded-04',
     commit: 'seed04commit',
-    previous: baseFiles({
-      '.env.example': ENV_WITH_PAYMENTS_API_URL,
-      'src/payments.js': PAYMENTS_JS,
-      'test/payments.test.mjs': PAYMENTS_TEST,
-    }),
-    proposed: baseFiles({
-      '.env.example': ENV_WITH_PAYMENT_API_URL,
-      'src/payments.js': PAYMENTS_JS,
-      'test/payments.test.mjs': PAYMENTS_TEST,
-    }),
+    previous: baseFiles(PAYMENTS_PREVIOUS_FILES),
+    proposed: baseFiles(PAYMENTS_PROPOSED_FILES),
   },
   {
     id: 'case-05-route-removed',
@@ -269,32 +378,12 @@ test('users path is v1 or v2', () => {
     repo: 'seeded-05',
     commit: 'seed05commit',
     previous: baseFiles({
-      'src/routes.js': `import { router } from './router.js';
-
-router.get('/api/orders/:id', (req, res) => {
-  res.json({ id: req.order.id, status: req.order.status });
-});
-
-router.delete('/api/orders/:id', (req, res) => {
-  res.json({ deleted: true });
-});
-`,
-      'src/client.js': `export function cancelOrder(id) {
-  return fetch(\`/api/orders/\${id}\`, { method: 'DELETE' });
-}
-`,
+      'src/routes.js': ROUTES_ORDERS_WITH_DELETE,
+      'src/client.js': CLIENT_CANCEL_ORDER_JS,
     }),
     proposed: baseFiles({
-      'src/routes.js': `import { router } from './router.js';
-
-router.get('/api/orders/:id', (req, res) => {
-  res.json({ id: req.order.id, status: req.order.status });
-});
-`,
-      'src/client.js': `export function cancelOrder(id) {
-  return fetch(\`/api/orders/\${id}\`, { method: 'DELETE' });
-}
-`,
+      'src/routes.js': ROUTES_BASE,
+      'src/client.js': CLIENT_CANCEL_ORDER_JS,
     }),
   },
   {
@@ -303,54 +392,14 @@ router.get('/api/orders/:id', (req, res) => {
     repo: 'seeded-06',
     commit: 'seed06commit',
     previous: baseFiles({
-      'src/routes.js': `import { router } from './router.js';
-
-router.get('/api/orders/:id', (req, res) => {
-  res.json({ id: req.order.id, status: req.order.status, total: req.order.total });
-});
-`,
-      'src/checkout.js': `export function renderTotal(order) {
-  return \`Total: \${order.total}\`;
-}
-`,
-      'test/orders-route.test.mjs': `import test from 'node:test';
-import assert from 'node:assert/strict';
-import { router } from '../src/router.js';
-import '../src/routes.js';
-
-test('GET /api/orders/:id returns id and status', () => {
-  const route = router.match('GET', '/api/orders/:id');
-  assert.ok(route);
-  const res = { body: null, json(payload) { this.body = payload; } };
-  route.handler({ order: { id: 'o1', status: 'paid' } }, res);
-  assert.equal(res.body.id, 'o1');
-});
-`,
+      'src/routes.js': ROUTES_ORDERS_WITH_TOTAL,
+      'src/checkout.js': CHECKOUT_RENDER_TOTAL_JS,
+      'test/orders-route.test.mjs': ORDERS_ROUTE_TEST,
     }),
     proposed: baseFiles({
-      'src/routes.js': `import { router } from './router.js';
-
-router.get('/api/orders/:id', (req, res) => {
-  res.json({ id: req.order.id, status: req.order.status });
-});
-`,
-      'src/checkout.js': `export function renderTotal(order) {
-  return \`Total: \${order.total}\`;
-}
-`,
-      'test/orders-route.test.mjs': `import test from 'node:test';
-import assert from 'node:assert/strict';
-import { router } from '../src/router.js';
-import '../src/routes.js';
-
-test('GET /api/orders/:id returns id and status', () => {
-  const route = router.match('GET', '/api/orders/:id');
-  assert.ok(route);
-  const res = { body: null, json(payload) { this.body = payload; } };
-  route.handler({ order: { id: 'o1', status: 'paid' } }, res);
-  assert.equal(res.body.id, 'o1');
-});
-`,
+      'src/routes.js': ROUTES_BASE,
+      'src/checkout.js': CHECKOUT_RENDER_TOTAL_JS,
+      'test/orders-route.test.mjs': ORDERS_ROUTE_TEST,
     }),
   },
   {
@@ -359,51 +408,14 @@ test('GET /api/orders/:id returns id and status', () => {
     repo: 'seeded-07',
     commit: 'seed07commit',
     previous: baseFiles({
-      'flags.json': `{
-  "new_checkout": true,
-  "legacy_payments": true
-}
-`,
-      'src/checkout.js': `import { flags } from './flagClient.js';
-
-export function getCheckoutPath() {
-  if (flags.isEnabled('legacy_payments')) {
-    return 'legacy';
-  }
-  return 'new';
-}
-`,
-      'test/checkout.test.mjs': `import test from 'node:test';
-import assert from 'node:assert/strict';
-import { getCheckoutPath } from '../src/checkout.js';
-
-test('checkout path is legacy or new', () => {
-  assert.ok(['legacy', 'new'].includes(getCheckoutPath()));
-});
-`,
+      'flags.json': FLAGS_LEGACY_PAYMENTS,
+      'src/checkout.js': CHECKOUT_LEGACY_PAYMENTS,
+      'test/checkout.test.mjs': CHECKOUT_TEST,
     }),
     proposed: baseFiles({
-      'flags.json': `{
-  "new_checkout": true
-}
-`,
-      'src/checkout.js': `import { flags } from './flagClient.js';
-
-export function getCheckoutPath() {
-  if (flags.isEnabled('legacy_payments')) {
-    return 'legacy';
-  }
-  return 'new';
-}
-`,
-      'test/checkout.test.mjs': `import test from 'node:test';
-import assert from 'node:assert/strict';
-import { getCheckoutPath } from '../src/checkout.js';
-
-test('checkout path is legacy or new', () => {
-  assert.ok(['legacy', 'new'].includes(getCheckoutPath()));
-});
-`,
+      'flags.json': FLAGS_JSON_BASE,
+      'src/checkout.js': CHECKOUT_LEGACY_PAYMENTS,
+      'test/checkout.test.mjs': CHECKOUT_TEST,
     }),
   },
   {
@@ -411,18 +423,8 @@ test('checkout path is legacy or new', () => {
     name: 'Secret-like value redacted everywhere',
     repo: 'seeded-08',
     commit: 'seed08commit',
-    previous: baseFiles({
-      'src/billing.js': `export function getStripeKey() {
-  return process.env.STRIPE_API_KEY || '${FAKE_STRIPE_TEST_KEY}';
-}
-`,
-    }),
-    proposed: baseFiles({
-      'src/billing.js': `export function getStripeKey() {
-  return process.env.STRIPE_API_KEY || '${FAKE_STRIPE_TEST_KEY}';
-}
-`,
-    }),
+    previous: baseFiles({ 'src/billing.js': BILLING_STRIPE_JS }),
+    proposed: baseFiles({ 'src/billing.js': BILLING_STRIPE_JS }),
   },
   {
     id: 'case-09-duplicate-finding',
@@ -430,16 +432,12 @@ test('checkout path is legacy or new', () => {
     repo: 'seeded-09',
     commit: 'seed09commit',
     previous: baseFiles({
-      'src/a.js': `export const a = () => process.env.SHARED_MISSING_URL;
-`,
-      'src/b.js': `export const b = () => process.env.SHARED_MISSING_URL;
-`,
+      'src/a.js': SRC_A_SHARED,
+      'src/b.js': SRC_B_SHARED,
     }),
     proposed: baseFiles({
-      'src/a.js': `export const a = () => process.env.SHARED_MISSING_URL;
-`,
-      'src/b.js': `export const b = () => process.env.SHARED_MISSING_URL;
-`,
+      'src/a.js': SRC_A_SHARED,
+      'src/b.js': SRC_B_SHARED,
     }),
   },
   {
@@ -448,40 +446,14 @@ test('checkout path is legacy or new', () => {
     repo: 'seeded-10',
     commit: 'seed10commit',
     previous: baseFiles({
-      '.env.example': `DATABASE_URL=postgres://localhost/app
-OLD_QUEUE_URL=redis://localhost:6379
-`,
-      'src/queue.js': `export function getQueueUrl() {
-  return process.env.OLD_QUEUE_URL || 'redis://fallback:6379';
-}
-`,
-      'test/queue.test.mjs': `import test from 'node:test';
-import assert from 'node:assert/strict';
-import { getQueueUrl } from '../src/queue.js';
-
-test('queue url comes from OLD_QUEUE_URL', () => {
-  process.env.OLD_QUEUE_URL = 'redis://configured:6379';
-  assert.equal(getQueueUrl(), 'redis://configured:6379');
-});
-`,
+      '.env.example': ENV_OLD_QUEUE,
+      'src/queue.js': QUEUE_JS,
+      'test/queue.test.mjs': QUEUE_TEST,
     }),
     proposed: baseFiles({
-      '.env.example': `DATABASE_URL=postgres://localhost/app
-QUEUE_URL=redis://localhost:6379
-`,
-      'src/queue.js': `export function getQueueUrl() {
-  return process.env.OLD_QUEUE_URL || 'redis://fallback:6379';
-}
-`,
-      'test/queue.test.mjs': `import test from 'node:test';
-import assert from 'node:assert/strict';
-import { getQueueUrl } from '../src/queue.js';
-
-test('queue url comes from OLD_QUEUE_URL', () => {
-  process.env.OLD_QUEUE_URL = 'redis://configured:6379';
-  assert.equal(getQueueUrl(), 'redis://configured:6379');
-});
-`,
+      '.env.example': ENV_NEW_QUEUE,
+      'src/queue.js': QUEUE_JS,
+      'test/queue.test.mjs': QUEUE_TEST,
     }),
   },
   {
@@ -489,16 +461,8 @@ test('queue url comes from OLD_QUEUE_URL', () => {
     name: 'Bad Tirion fix rejected by unmodified Sonar gate, quarantined and rolled back',
     repo: 'seeded-10b',
     commit: 'seed10bcommit',
-    previous: baseFiles({
-      '.env.example': ENV_WITH_PAYMENTS_API_URL,
-      'src/payments.js': PAYMENTS_JS,
-      'test/payments.test.mjs': PAYMENTS_TEST,
-    }),
-    proposed: baseFiles({
-      '.env.example': ENV_WITH_PAYMENT_API_URL,
-      'src/payments.js': PAYMENTS_JS,
-      'test/payments.test.mjs': PAYMENTS_TEST,
-    }),
+    previous: baseFiles(PAYMENTS_PREVIOUS_FILES),
+    proposed: baseFiles(PAYMENTS_PROPOSED_FILES),
     verify: { sonar: { status: 'failed', reason: 'stub SonarQube gate: ERROR (unmodified)' } },
   },
   {
@@ -506,80 +470,18 @@ test('queue url comes from OLD_QUEUE_URL', () => {
     name: 'Kill/restart resumes exact step, zero duplicates',
     repo: 'seeded-11',
     commit: 'seed11commit',
-    previous: baseFiles({
-      '.env.example': ENV_WITH_PAYMENTS_API_URL,
-      'src/payments.js': PAYMENTS_JS,
-      'test/payments.test.mjs': PAYMENTS_TEST,
-    }),
-    proposed: baseFiles({
-      '.env.example': ENV_WITH_PAYMENT_API_URL,
-      'src/payments.js': PAYMENTS_JS,
-      'test/payments.test.mjs': PAYMENTS_TEST,
-    }),
+    previous: baseFiles(PAYMENTS_PREVIOUS_FILES),
+    proposed: baseFiles(PAYMENTS_PROPOSED_FILES),
   },
   {
     id: 'case-12-clean',
     name: 'Clean repo → SAFE',
     repo: 'seeded-12',
     commit: 'seed12commit',
-    previous: baseFiles({
-      'db/migrations/001_init.sql': `CREATE TABLE users (
-  id INTEGER PRIMARY KEY,
-  email TEXT NOT NULL
-);
-`,
-      '.env.example': `DATABASE_URL=postgres://localhost/app
-APP_NAME=RollbackReady
-`,
-      'src/config.js': `export const dbUrl = () => process.env.DATABASE_URL || 'postgres://localhost/app';
-export const appName = () => process.env.APP_NAME || 'RollbackReady';
-`,
-      'src/routes.js': `import { router } from './router.js';
-
-router.get('/api/users/:id', (req, res) => {
-  res.json({ id: req.user.id, email: req.user.email });
-});
-`,
-      'test/app.test.mjs': `import test from 'node:test';
-import assert from 'node:assert/strict';
-import { dbUrl } from '../src/config.js';
-import { getCheckoutPath } from '../src/checkout.js';
-
-test('config and checkout resolve', () => {
-  assert.ok(dbUrl().startsWith('postgres://'));
-  assert.ok(['new', 'legacy'].includes(getCheckoutPath()));
-});
-`,
-    }),
+    previous: baseFiles(CLEAN_FIXTURE_FILES),
     proposed: baseFiles({
-      'db/migrations/001_init.sql': `CREATE TABLE users (
-  id INTEGER PRIMARY KEY,
-  email TEXT NOT NULL
-);
-`,
+      ...CLEAN_FIXTURE_FILES,
       'db/migrations/002_add_created_label.sql': `ALTER TABLE users ADD COLUMN created_label TEXT DEFAULT 'v1';
-`,
-      '.env.example': `DATABASE_URL=postgres://localhost/app
-APP_NAME=RollbackReady
-`,
-      'src/config.js': `export const dbUrl = () => process.env.DATABASE_URL || 'postgres://localhost/app';
-export const appName = () => process.env.APP_NAME || 'RollbackReady';
-`,
-      'src/routes.js': `import { router } from './router.js';
-
-router.get('/api/users/:id', (req, res) => {
-  res.json({ id: req.user.id, email: req.user.email });
-});
-`,
-      'test/app.test.mjs': `import test from 'node:test';
-import assert from 'node:assert/strict';
-import { dbUrl } from '../src/config.js';
-import { getCheckoutPath } from '../src/checkout.js';
-
-test('config and checkout resolve', () => {
-  assert.ok(dbUrl().startsWith('postgres://'));
-  assert.ok(['new', 'legacy'].includes(getCheckoutPath()));
-});
 `,
     }),
   },

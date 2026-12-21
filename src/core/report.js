@@ -1,4 +1,104 @@
+import path from 'node:path';
 import { bannerFor } from './findings.js';
+
+export function repoRelativePath(baseDir, target) {
+  if (!target) return target;
+  return path.relative(path.resolve(baseDir), path.resolve(target)).split(path.sep).join('/');
+}
+
+export function relativizeFindingPaths(finding, baseDir) {
+  const rel = (p) => (p ? repoRelativePath(baseDir, p) : p);
+  const mapPatch = (patch) => (patch ? { ...patch, patchFile: rel(patch.patchFile) } : patch);
+  return {
+    ...finding,
+    file: rel(finding.file),
+    tirionPatches: (finding.tirionPatches ?? []).map(mapPatch),
+    tirionPatch: finding.tirionPatch ? mapPatch(finding.tirionPatch) : finding.tirionPatch,
+  };
+}
+
+export function relativizeQuarantined(quarantined, baseDir) {
+  return (quarantined ?? []).map((item) => ({
+    ...item,
+    quarantineFile: item.quarantineFile ? repoRelativePath(baseDir, item.quarantineFile) : item.quarantineFile,
+  }));
+}
+
+export function buildReportSummary({
+  baseDir,
+  repo,
+  commit,
+  runId,
+  verdict,
+  scoreInfo,
+  buckets,
+  findings,
+  insufficientEvidence = [],
+  duplicatesRemoved = 0,
+  quarantined = [],
+  durationMs,
+  resumes = 0,
+  resumePoints = [],
+  redactions = 0,
+  checksRun = [],
+  sonarLink = null,
+  sonarMode = 'unconfigured',
+  runDir,
+  reportFile,
+  logFile,
+  ledgerFile,
+  extra = {},
+}) {
+  const rel = (p) => (p ? repoRelativePath(baseDir, p) : p);
+  const relativeFindings = findings.map((finding) => relativizeFindingPaths(finding, baseDir));
+  return {
+    ...extra,
+    repo,
+    commit,
+    runId,
+    verdict,
+    banner: bannerFor(verdict),
+    score: scoreInfo.score,
+    scoreInfo,
+    buckets: {
+      fixed: buckets.fixed.map((f) => f.id),
+      blocked: buckets.blocked.map((f) => f.id),
+      needsHuman: buckets.needsHuman.map((f) => f.id),
+    },
+    findings: relativeFindings.map((f) => ({
+      id: f.id,
+      check: f.check,
+      verdict: f.verdict,
+      title: f.title,
+      file: f.file,
+      line: f.line,
+      testsStatus: f.testsStatus,
+      sonarStatus: f.sonarStatus,
+      rolledBack: Boolean(f.rolledBack),
+      tirionPatches: (f.tirionPatches ?? []).map((p) => ({
+        id: p.id,
+        status: p.status,
+        draft: p.draft,
+        patchFile: p.patchFile,
+        file: p.file,
+      })),
+    })),
+    insufficientEvidence,
+    duplicatesRemoved,
+    quarantined: relativizeQuarantined(quarantined, baseDir),
+    durationMs,
+    resumes,
+    resumePoints,
+    redactions,
+    checksRun,
+    sonarLink,
+    sonarMode,
+    runDir: rel(runDir),
+    reportFile: rel(reportFile),
+    logFile: rel(logFile),
+    ledgerFile: rel(ledgerFile),
+  };
+}
 
 export function computeConfidenceScore({ findings, insufficientEvidence = [], quarantinedCount = 0 }) {
   const blocked = findings.filter((f) => f.verdict === 'BLOCKED').length;
@@ -28,7 +128,10 @@ export function bucketFindings(findings) {
   const fixed = [];
   const blocked = [];
   const needsHuman = [];
+  const seen = new Set();
   for (const finding of findings) {
+    if (seen.has(finding.id)) continue;
+    seen.add(finding.id);
     const patches = finding.tirionPatches ?? (finding.tirionPatch ? [finding.tirionPatch] : []);
     const allVerified = patches.length > 0 && patches.every((p) => p.status === 'verified');
     if (finding.verdict === 'BLOCKED') blocked.push(finding);
@@ -176,7 +279,7 @@ export function renderReport({
     `- Resumes: ${resumes}${resumePoints.length > 0 ? ` (resume point(s): ${resumePoints.map((p) => `\`${p}\``).join(', ')})` : ''}`,
   );
   lines.push(`- Checks: ${checksRun.join(', ')} (${checksRun.length} deterministic checks; duplicates removed: ${duplicatesRemoved})`);
-  lines.push(`- Findings: ${findings.length} after deduplication`);
+  lines.push(`- Findings: ${new Set(findings.map((f) => f.id)).size} after deduplication`);
   lines.push(`- Redactions: ${redactions} secret-like value(s) redacted before logs, checkpoints and report`);
   lines.push(`- SonarQube gate: ${sonarLink ?? 'not configured — unverified'} (${sonarMode}, unmodified gate, read-only)`);
   lines.push(`- Run log: \`${runDir}/run.log\``);

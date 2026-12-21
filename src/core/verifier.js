@@ -3,25 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { nowIso } from './hash.js';
 import { createSonarGate } from './sonarGate.js';
+import { collectFiles } from './snapshot.js';
 
-const SKIP_DIRS = new Set(['node_modules', '.git']);
+const VERIFIER_SKIP_DIRS = new Set(['node_modules', '.git']);
 
 export function detectTestFiles(dir) {
-  const found = [];
-  const walk = (abs, rel) => {
-    for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name)) continue;
-        walk(path.join(abs, entry.name), rel ? `${rel}/${entry.name}` : entry.name);
-      } else if (entry.isFile()) {
-        const relPath = rel ? `${rel}/${entry.name}` : entry.name;
-        if (/(^|\/)(test|tests|__tests__)\//.test(relPath) || /\.(test|spec)\.[cm]?[jt]s$/.test(relPath)) {
-          found.push(relPath);
-        }
-      }
-    }
-  };
-  walk(dir, '');
+  const found = collectFiles(dir, { skipDirs: VERIFIER_SKIP_DIRS }).filter(
+    (relPath) => /(^|\/)(test|tests|__tests__)\//.test(relPath) || /\.(test|spec)\.[cm]?[jt]s$/.test(relPath),
+  );
   return found.sort((a, b) => a.localeCompare(b));
 }
 

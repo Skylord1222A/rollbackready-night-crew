@@ -1,10 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { nowIso, shortHash } from './hash.js';
-
-function escapeRe(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+import { escapeRe } from './text.js';
 
 function unifiedDiff(file, edits) {
   const out = [`--- a/${file}`, `+++ b/${file}`];
@@ -96,6 +93,19 @@ function replaceFlagCheck(line, flag, previousDefault) {
     .replace(new RegExp(`isFlagEnabled\\(\\s*['"]${escapeRe(flag)}['"]\\s*\\)`, 'g'), literal);
 }
 
+function collectSiteEdits(proposedFiles, sites, transform) {
+  const edits = [];
+  for (const site of sites) {
+    const content = proposedFiles.get(site.file);
+    if (!content) continue;
+    const before = content.split('\n')[site.line - 1];
+    if (before === undefined) continue;
+    const after = transform(before);
+    if (after !== before) edits.push({ line: site.line, before, after });
+  }
+  return edits;
+}
+
 function identifiersResolvable(expr, fileText) {
   const keywords = new Set(['true', 'false', 'null', 'undefined', 'new', 'typeof']);
   const ids = [];
@@ -140,15 +150,7 @@ export class Tirion {
   draftEnvRename(finding, proposedFiles, meta, namespace = this.namespace) {
     const fileText = proposedFiles.get(meta.sites[0]?.file ?? finding.file);
     if (!fileText) return null;
-    const edits = [];
-    for (const site of meta.sites) {
-      const content = proposedFiles.get(site.file);
-      if (!content) continue;
-      const before = content.split('\n')[site.line - 1];
-      if (before === undefined) continue;
-      const after = replaceEnvRef(before, meta.envVar, meta.newEnvVar);
-      if (after !== before) edits.push({ line: site.line, before, after });
-    }
+    const edits = collectSiteEdits(proposedFiles, meta.sites, (before) => replaceEnvRef(before, meta.envVar, meta.newEnvVar));
     if (edits.length === 0) return null;
     return makePatch({
       findingId: finding.id,
@@ -161,15 +163,7 @@ export class Tirion {
   }
 
   draftFlagRemoval(finding, proposedFiles, meta, namespace = this.namespace) {
-    const edits = [];
-    for (const site of meta.sites) {
-      const content = proposedFiles.get(site.file);
-      if (!content) continue;
-      const before = content.split('\n')[site.line - 1];
-      if (before === undefined) continue;
-      const after = replaceFlagCheck(before, meta.flag, meta.previousDefault);
-      if (after !== before) edits.push({ line: site.line, before, after });
-    }
+    const edits = collectSiteEdits(proposedFiles, meta.sites, (before) => replaceFlagCheck(before, meta.flag, meta.previousDefault));
     if (edits.length === 0) return null;
     return makePatch({
       findingId: finding.id,
@@ -193,7 +187,7 @@ export class Tirion {
     const close = before.indexOf('}', open);
     if (open === -1 || close === -1) return null;
     const inner = before.slice(open + 1, close);
-    const trimmedEnd = inner.replace(/\s+$/, '');
+    const trimmedEnd = inner.trimEnd();
     const newInner = trimmedEnd.trim().length === 0
       ? ` ${meta.field}: ${meta.previousExpr} `
       : `${trimmedEnd}, ${meta.field}: ${meta.previousExpr} `;

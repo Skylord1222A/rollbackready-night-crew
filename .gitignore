@@ -3,3 +3,4 @@ node_modules/
 *.log
 runs/*
 !runs/.gitkeep
+coverage/

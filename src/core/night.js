@@ -1,18 +1,26 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { loadSnapshotFromDir, writeSnapshot } from './snapshot.js';
+import { loadSnapshotFromDir } from './snapshot.js';
 import { snapshotDigest, nowIso, timestampSlug } from './hash.js';
 import { CHECK_NAMES, runCheck } from '../checks/index.js';
 import { assess } from './risk.js';
-import { overallVerdict, bannerFor } from './findings.js';
+import { overallVerdict } from './findings.js';
 import { Redactor } from './redact.js';
 import { CheckpointLedger, RunLogger, createRunDir } from './ledger.js';
-import { Tirion, applyPatchToDir, quarantinePatch } from './tirion.js';
+import { Tirion } from './tirion.js';
 import { Verifier } from './verifier.js';
 import { createSonarGate, createStubSonarGate } from './sonarGate.js';
-import { computeConfidenceScore, bucketFindings, renderReport } from './report.js';
+import {
+  computeConfidenceScore,
+  bucketFindings,
+  renderReport,
+  repoRelativePath,
+  relativizeFindingPaths,
+  buildReportSummary,
+} from './report.js';
+import { createStageRunner } from './stage.js';
+import { verifyDraftPatches } from './patchVerify.js';
+import { runGit } from './git.js';
 import { createOmegaAdapter } from '../omega/adapter.js';
 import { SEEDED_CASES } from '../seeded/cases.js';
 import { snapshotFromObject } from './loop.js';
@@ -23,7 +31,7 @@ const SELF_CHECK_EXCLUDED_PREFIXES = ['src/seeded/'];
 
 function currentGitHead(projectRoot) {
   try {
-    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: projectRoot, encoding: 'utf8' }).trim();
+    return runGit(['rev-parse', 'HEAD'], projectRoot).trim();
   } catch {
     return 'unknown';
   }
@@ -157,36 +165,15 @@ export async function runNightWatch(options = {}) {
     isSelfCheck: false,
   }));
 
-  let resumePointRecorded = false;
-
-  async function runStage(check, stage, fn) {
-    const key = ledger.key(check, stage);
-    const done = ledger.getStep(check, stage);
-    if (done) {
-      logger.info(`skip ${key} (checkpointed)`);
-      return done.result;
-    }
-    if (resumeCount > 0 && !resumePointRecorded) {
-      ledger.markResumePoint(check, stage);
-      resumePointRecorded = true;
-      logger.info(`resume point: ${key}`);
-    }
-    ledger.recordStart(check, stage);
-    logger.info(`start ${key}`);
-    if (killAt && killAt === key) {
-      logger.info(`kill hook: terminating process at ${key}`);
-      if (options.killHandler) {
-        options.killHandler(key);
-        throw new Error(`kill hook triggered at ${key}`);
-      }
-      process.kill(process.pid, 'SIGKILL');
-    }
-    const result = await fn();
-    syncRedactions();
-    ledger.recordComplete(check, stage, result);
-    logger.info(`done ${key}`);
-    return result;
-  }
+  const runStage = createStageRunner({
+    ledger,
+    logger,
+    resumeCount,
+    killAt,
+    killHandler: options.killHandler ?? null,
+    onStageComplete: syncRedactions,
+    logResumePoint: true,
+  });
 
   async function processCase(caseDef, cycleIndex, cycleNo) {
     const proposed = caseDef.proposed;
@@ -261,88 +248,46 @@ export async function runNightWatch(options = {}) {
               const verifier = caseDef.isSelfCheck
                 ? selfCheckVerifier
                 : new Verifier({ sonarGate: createStubSonarGate(caseDef.verify?.sonar ?? { status: 'passed' }) });
-              const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), `rollbackready-night-${runId}-${cycleIndex}-`));
-              try {
-                writeSnapshot(proposed.files, sandbox);
-                let applyOk = true;
-                let applyReason = null;
-                for (const p of patches) {
-                  const res = applyPatchToDir(p, sandbox);
-                  if (!res.applied) {
-                    applyOk = false;
-                    applyReason = res.reason;
-                    break;
+              const { updatedFinding, updatedPatches, verification, applyOk } = await verifyDraftPatches({
+                finding,
+                patches,
+                proposedFiles: proposed.files,
+                verifier,
+                runDir,
+                redactor,
+                logger,
+                namespace: `night-${runId}-${cycleIndex}`,
+                onQuarantine: ({ patch, quarantineFile }) => {
+                  if (!ledger.state.quarantined.some((q) => q.patchId === patch.id)) {
+                    ledger.state.quarantined.push({
+                      patchId: patch.id,
+                      findingId: finding.id,
+                      findingKey,
+                      file: patch.file,
+                      quarantineFile,
+                      rolledBack: true,
+                    });
                   }
-                }
-                let verification;
-                if (!applyOk) {
-                  verification = {
-                    tests: { status: 'not_run', reason: `patch did not apply: ${applyReason}` },
-                    sonar: { status: 'not_run', reason: 'not run — patch did not apply' },
-                    accepted: false,
-                  };
-                } else {
-                  verification = await verifier.verify(sandbox);
-                }
-                const accepted = Boolean(verification.accepted);
-                const updatedPatches = patches.map((p) => ({
-                  ...p,
+                },
+              });
+              safeFinding = updatedFinding;
+              for (const p of updatedPatches) {
+                ledger.state.patches[p.id] = {
+                  id: p.id,
+                  findingId: finding.id,
+                  findingKey,
+                  check: p.check,
+                  file: p.file,
+                  summary: p.summary,
+                  draft: true,
+                  status: p.status,
                   applied: applyOk,
-                  status: accepted ? 'verified' : 'quarantined',
-                }));
-                safeFinding = {
-                  ...finding,
-                  tirionPatches: updatedPatches,
-                  tirionPatch: updatedPatches[0] ?? null,
+                  patchFile: p.patchFile,
                   testsStatus: verification.tests.status,
                   sonarStatus: verification.sonar.status,
-                  verification: { accepted, tests: verification.tests.status, sonar: verification.sonar.status },
                 };
-                if (!accepted) {
-                  writeSnapshot(proposed.files, sandbox);
-                  for (const p of updatedPatches) {
-                    const quarantineFile = quarantinePatch({ runDir, patch: p, verification, redactor });
-                    if (!ledger.state.quarantined.some((q) => q.patchId === p.id)) {
-                      ledger.state.quarantined.push({
-                        patchId: p.id,
-                        findingId: finding.id,
-                        findingKey,
-                        file: p.file,
-                        quarantineFile,
-                        rolledBack: true,
-                      });
-                    }
-                  }
-                  safeFinding = { ...safeFinding, rolledBack: true };
-                  logger.warn(`verifier rejected draft fix for ${finding.id}; quarantined and rolled back`, {
-                    tests: verification.tests.status,
-                    sonar: verification.sonar.status,
-                  });
-                } else {
-                  logger.info(
-                    `verifier accepted draft fix for ${finding.id} (tests ${verification.tests.status}, Sonar ${verification.sonar.status}) — draft only, no auto-merge`,
-                  );
-                }
-                for (const p of updatedPatches) {
-                  ledger.state.patches[p.id] = {
-                    id: p.id,
-                    findingId: finding.id,
-                    findingKey,
-                    check: p.check,
-                    file: p.file,
-                    summary: p.summary,
-                    draft: true,
-                    status: p.status,
-                    applied: applyOk,
-                    patchFile: p.patchFile,
-                    testsStatus: verification.tests.status,
-                    sonarStatus: verification.sonar.status,
-                  };
-                  newPatches += 1;
-                  ledger.state.counts.newPatches += 1;
-                }
-              } finally {
-                fs.rmSync(sandbox, { recursive: true, force: true });
+                newPatches += 1;
+                ledger.state.counts.newPatches += 1;
               }
             }
           }
@@ -472,17 +417,19 @@ export async function runNightWatch(options = {}) {
     const sonarMode = 'seeded: stub gate; self-check: live gate (unmodified, read-only)';
     const sonarLink = 'stub://sonarqube/quality-gate (seeded fixtures)';
     const redactions = redactor.count;
+    const reportFindings = uniqueFindings.map((finding) => relativizeFindingPaths(finding, projectRoot));
+    const reportBuckets = bucketFindings(reportFindings);
     const reportMarkdown = redactor.text(
       renderReport({
         repo: path.basename(projectRoot),
         commit: reportCommit,
         runId,
         verdict,
-        findings: uniqueFindings,
+        findings: reportFindings,
         insufficientEvidence,
         duplicatesRemoved: ledger.state.counts.duplicateFindings,
         scoreInfo,
-        buckets,
+        buckets: reportBuckets,
         durationMs,
         resumes: ledger.state.resumes,
         resumePoints: ledger.state.resumePoints,
@@ -490,7 +437,7 @@ export async function runNightWatch(options = {}) {
         checksRun: CHECK_NAMES,
         sonarLink,
         sonarMode,
-        runDir,
+        runDir: repoRelativePath(projectRoot, runDir),
         startedAt: ledger.state.startedAt,
         endedAt,
         cycles: ledger.state.completedCycles.length,
@@ -500,67 +447,49 @@ export async function runNightWatch(options = {}) {
     const reportFile = path.join(runDir, 'report.md');
     fs.writeFileSync(reportFile, reportMarkdown, 'utf8');
     const patchList = Object.values(ledger.state.patches);
-    const summary = redactor.deep({
-      kind: 'night',
-      repo: path.basename(projectRoot),
-      commit: reportCommit,
-      runId,
-      verdict,
-      banner: bannerFor(verdict),
-      score: scoreInfo.score,
-      scoreInfo,
-      buckets: {
-        fixed: buckets.fixed.map((f) => f.id),
-        blocked: buckets.blocked.map((f) => f.id),
-        needsHuman: buckets.needsHuman.map((f) => f.id),
-      },
-      findings: uniqueFindings.map((f) => ({
-        id: f.id,
-        check: f.check,
-        verdict: f.verdict,
-        title: f.title,
-        file: f.file,
-        line: f.line,
-        testsStatus: f.testsStatus,
-        sonarStatus: f.sonarStatus,
-        rolledBack: Boolean(f.rolledBack),
-        tirionPatches: (f.tirionPatches ?? []).map((p) => ({
-          id: p.id,
-          status: p.status,
-          draft: p.draft,
-          patchFile: p.patchFile,
-          file: p.file,
-        })),
-      })),
-      insufficientEvidence,
-      duplicatesRemoved: ledger.state.counts.duplicateFindings,
-      duplicateFindings: ledger.state.counts.duplicateFindings,
-      duplicatePatches: ledger.state.counts.duplicatePatches,
-      duplicateCandidates: ledger.state.counts.duplicateCandidates,
-      patches: {
-        total: patchList.length,
-        verified: patchList.filter((p) => p.status === 'verified').length,
-        quarantined: patchList.filter((p) => p.status === 'quarantined').length,
-        draftOnly: true,
-      },
-      quarantined,
-      schedule: ledger.state.schedule,
-      cyclesCompleted: ledger.state.completedCycles.length,
-      cyclesPlanned: effectivePlannedCycles,
-      startedAt: ledger.state.startedAt,
-      endedAt,
-      durationMs,
-      resumes: ledger.state.resumes,
-      resumePoints: ledger.state.resumePoints,
-      redactions,
-      checksRun: CHECK_NAMES,
-      sonarLink,
-      sonarMode,
-      runDir,
-      reportFile,
-      logFile: logger.logFile,
-      ledgerFile: ledger.file,
-    });
+    const summary = redactor.deep(
+      buildReportSummary({
+        baseDir: projectRoot,
+        repo: path.basename(projectRoot),
+        commit: reportCommit,
+        runId,
+        verdict,
+        scoreInfo,
+        buckets: reportBuckets,
+        findings: uniqueFindings,
+        insufficientEvidence,
+        duplicatesRemoved: ledger.state.counts.duplicateFindings,
+        quarantined,
+        durationMs,
+        resumes: ledger.state.resumes,
+        resumePoints: ledger.state.resumePoints,
+        redactions,
+        checksRun: CHECK_NAMES,
+        sonarLink,
+        sonarMode,
+        runDir,
+        reportFile,
+        logFile: logger.logFile,
+        ledgerFile: ledger.file,
+        extra: {
+          kind: 'night',
+          duplicateFindings: ledger.state.counts.duplicateFindings,
+          duplicatePatches: ledger.state.counts.duplicatePatches,
+          duplicateCandidates: ledger.state.counts.duplicateCandidates,
+          patches: {
+            total: patchList.length,
+            verified: patchList.filter((p) => p.status === 'verified').length,
+            quarantined: patchList.filter((p) => p.status === 'quarantined').length,
+            draftOnly: true,
+          },
+          schedule: ledger.state.schedule,
+          cyclesCompleted: ledger.state.completedCycles.length,
+          cyclesPlanned: effectivePlannedCycles,
+          startedAt: ledger.state.startedAt,
+          endedAt,
+        },
+      }),
+    );
     const summaryFile = path.join(runDir, 'report.json');
     fs.writeFileSync(summaryFile, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
     await omega.rememberRun({
@@ -571,10 +500,10 @@ export async function runNightWatch(options = {}) {
       score: scoreInfo.score,
       findingIds: uniqueFindings.map((f) => f.id),
     });
-    return { ...summary, summaryFile };
+    return { ...summary, summaryFile: repoRelativePath(projectRoot, summaryFile) };
   });
 
-  const reportMarkdown = fs.readFileSync(reportResult.reportFile, 'utf8');
+  const reportMarkdown = fs.readFileSync(path.join(runDir, 'report.md'), 'utf8');
   logger.info(`verdict: ${reportResult.banner} (${reportResult.verdict}) — Rollback Confidence Score ${reportResult.score}/100`, {
     report: reportResult.reportFile,
   });

@@ -1,15 +1,129 @@
 import { makeFinding } from '../core/findings.js';
-import { collapse, isCodePath, isTestPath, lineOfIndex } from '../core/text.js';
+import {
+  collapse,
+  isCodePath,
+  isIdentChar,
+  isIdentStart,
+  isSpace,
+  isTestPath,
+  isWordChar,
+  lineOfIndex,
+  skipSpaces,
+} from '../core/text.js';
 
-const FLAG_DEF_RE = /(^|\/)(?:config\/)?(?:flags|featureFlags)\.(json|[cm]?[jt]s)$/i;
-
-const FLAG_CHECK_RES = [
-  /\b(?:flags|featureFlags|feature_flags)\.(?:isEnabled|get|check|enabled)\(\s*['"]([A-Za-z0-9_.-]+)['"]\s*\)/g,
-  /\bisFlagEnabled\(\s*['"]([A-Za-z0-9_.-]+)['"]\s*\)/g,
-];
+function isFlagDefinitionPath(filePath) {
+  const lower = filePath.toLowerCase();
+  const slash = lower.lastIndexOf('/');
+  const base = slash >= 0 ? lower.slice(slash + 1) : lower;
+  const dir = slash >= 0 ? lower.slice(0, slash) : '';
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0) return false;
+  const stem = base.slice(0, dot);
+  const ext = base.slice(dot + 1);
+  if (stem !== 'flags' && stem !== 'featureflags') return false;
+  if (!['json', 'js', 'cjs', 'mjs', 'ts', 'cts', 'mts'].includes(ext)) return false;
+  return dir === '' || dir === 'config' || dir.endsWith('/config');
+}
 
 export function flagDefinitionFiles(files) {
-  return [...files.keys()].filter((p) => FLAG_DEF_RE.test(p)).sort((a, b) => a.localeCompare(b));
+  return [...files.keys()]
+    .filter((p) => isFlagDefinitionPath(p))
+    .sort((a, b) => a.localeCompare(b));
+}
+
+function parseBooleanEntries(inner, offset, content) {
+  const entries = [];
+  let i = 0;
+  while (i < inner.length) {
+    while (i < inner.length && !isIdentStart(inner[i])) i += 1;
+    const start = i;
+    if (i >= inner.length) break;
+    while (i < inner.length && isIdentChar(inner[i])) i += 1;
+    const name = inner.slice(start, i);
+    let j = skipSpaces(inner, i);
+    if (inner[j] !== ':') {
+      i = Math.max(j, start + 1);
+      continue;
+    }
+    j = skipSpaces(inner, j + 1);
+    const isTrue = inner.startsWith('true', j) && !isIdentChar(inner[j + 4]);
+    const isFalse = inner.startsWith('false', j) && !isIdentChar(inner[j + 5]);
+    if (isTrue || isFalse) {
+      entries.push({ name, value: isTrue, absIndex: offset + start });
+      i = j + (isTrue ? 4 : 5);
+    } else {
+      i = j;
+    }
+  }
+  return entries;
+}
+
+function validFlagArg(arg) {
+  if (!arg) return false;
+  for (const ch of arg) {
+    const ok = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch === '_' || ch === '.' || ch === '-';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function parseFlagCallArg(line, openParen) {
+  let i = skipSpaces(line, openParen + 1);
+  const quote = line[i];
+  if (quote !== "'" && quote !== '"') return null;
+  i += 1;
+  const start = i;
+  while (i < line.length && line[i] !== quote) {
+    if (line[i] === '\\') i += 1;
+    i += 1;
+  }
+  if (i >= line.length) return null;
+  const arg = line.slice(start, i);
+  if (!validFlagArg(arg)) return null;
+  i = skipSpaces(line, i + 1);
+  if (line[i] !== ')') return null;
+  return { arg, end: i + 1 };
+}
+
+function scanFlagLine(line) {
+  const found = [];
+  const prefixes = ['flags.', 'featureFlags.', 'feature_flags.'];
+  const methods = ['isEnabled', 'get', 'check', 'enabled'];
+  let i = 0;
+  while (i < line.length) {
+    const boundaryOk = i === 0 || !isWordChar(line[i - 1]);
+    if (boundaryOk) {
+      let matched = false;
+      for (const prefix of prefixes) {
+        if (!line.startsWith(prefix, i)) continue;
+        for (const method of methods) {
+          const methodStart = i + prefix.length;
+          if (!line.startsWith(method, methodStart)) continue;
+          const paren = methodStart + method.length;
+          if (line[paren] !== '(') continue;
+          const parsed = parseFlagCallArg(line, paren);
+          if (parsed) {
+            found.push({ flag: parsed.arg, lineText: line });
+            i = parsed.end;
+            matched = true;
+            break;
+          }
+        }
+        if (matched) break;
+      }
+      if (matched) continue;
+      if (line.startsWith('isFlagEnabled(', i)) {
+        const parsed = parseFlagCallArg(line, i + 'isFlagEnabled'.length);
+        if (parsed) {
+          found.push({ flag: parsed.arg, lineText: line });
+          i = parsed.end;
+          continue;
+        }
+      }
+    }
+    i += 1;
+  }
+  return found;
 }
 
 export function parseFlagDefinitions(files) {
@@ -30,13 +144,12 @@ export function parseFlagDefinitions(files) {
         defs.set(name, { value, file, line: lineIndex >= 0 ? lineIndex + 1 : 1 });
       }
     } else {
-      const block = /\{([\s\S]*?)\}/.exec(content);
-      if (!block) continue;
-      const entryRe = /([A-Za-z_$][\w$]*)\s*:\s*(true|false)/g;
-      let em;
-      while ((em = entryRe.exec(block[1])) !== null) {
-        const absIndex = block.index + 1 + em.index;
-        defs.set(em[1], { value: em[2] === 'true', file, line: lineOfIndex(content, absIndex) });
+      const open = content.indexOf('{');
+      const close = open === -1 ? -1 : content.indexOf('}', open + 1);
+      if (open === -1 || close === -1) continue;
+      const inner = content.slice(open + 1, close);
+      for (const entry of parseBooleanEntries(inner, open + 1, content)) {
+        defs.set(entry.name, { value: entry.value, file, line: lineOfIndex(content, entry.absIndex) });
       }
     }
   }
@@ -50,12 +163,8 @@ export function scanFlagChecks(files) {
     if (flagDefinitionFiles(new Map([[file, content]])).length > 0) continue;
     const lines = content.split('\n');
     for (let i = 0; i < lines.length; i += 1) {
-      for (const re of FLAG_CHECK_RES) {
-        re.lastIndex = 0;
-        let m;
-        while ((m = re.exec(lines[i])) !== null) {
-          checks.push({ flag: m[1], file, line: i + 1, lineText: lines[i] });
-        }
+      for (const hit of scanFlagLine(lines[i])) {
+        checks.push({ flag: hit.flag, file, line: i + 1, lineText: hit.lineText });
       }
     }
   }
@@ -101,7 +210,7 @@ export function runFlagCheck({ previous, proposed }) {
     byFlag.get(check.flag).push(check);
   }
 
-  for (const flag of [...byFlag.keys()].sort()) {
+  for (const flag of [...byFlag.keys()].sort((a, b) => a.localeCompare(b))) {
     if (!prevDefs.has(flag) || nextDefs.has(flag)) continue;
     const prevDef = prevDefs.get(flag);
     const sites = byFlag.get(flag);

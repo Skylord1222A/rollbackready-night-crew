@@ -1,5 +1,14 @@
 import { makeFinding } from '../core/findings.js';
-import { collapse, findReferences, isCodePath, isTestPath, lineOfIndex } from '../core/text.js';
+import {
+  collapse,
+  findReferences,
+  isCodePath,
+  isIdentChar,
+  isIdentStart,
+  isTestPath,
+  lineOfIndex,
+  skipSpaces,
+} from '../core/text.js';
 
 const ROUTE_RE = /(?:router|app)\.(get|post|put|patch|delete)\(\s*['"`]([^'"`]+)['"`]/gi;
 
@@ -33,6 +42,55 @@ function splitTopLevel(text) {
   return parts;
 }
 
+function parseFieldEntry(entry) {
+  const text = entry.trim();
+  if (!text || !isIdentStart(text[0])) return null;
+  let i = 1;
+  while (i < text.length && isIdentChar(text[i])) i += 1;
+  const key = text.slice(0, i);
+  i = skipSpaces(text, i);
+  if (i === text.length) return { key, expr: key };
+  if (text[i] !== ':') return null;
+  const expr = text.slice(i + 1).trim();
+  if (!expr) return null;
+  return { key, expr };
+}
+
+function findJsonCalls(block) {
+  const calls = [];
+  let searchFrom = 0;
+  while (searchFrom < block.length) {
+    const idx = block.indexOf('.json(', searchFrom);
+    if (idx === -1) break;
+    const open = skipSpaces(block, idx + 6);
+    if (block[open] === '{') {
+      let depth = 0;
+      let quote = null;
+      for (let i = open; i < block.length; i += 1) {
+        const ch = block[i];
+        if (quote) {
+          if (ch === quote && block[i - 1] !== '\\') quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') {
+          quote = ch;
+          continue;
+        }
+        if (ch === '{') depth += 1;
+        else if (ch === '}') {
+          depth -= 1;
+          if (depth === 0) {
+            calls.push({ inner: block.slice(open + 1, i), index: idx });
+            break;
+          }
+        }
+      }
+    }
+    searchFrom = idx + 6;
+  }
+  return calls;
+}
+
 export function parseRoutes(files) {
   const routes = new Map();
   for (const [file, content] of files) {
@@ -50,17 +108,13 @@ export function parseRoutes(files) {
       const line = lineOfIndex(content, start);
       const fields = new Map();
       let responseLine = null;
-      const jsonRe = /\.json\(\s*\{([\s\S]*?)\}\s*\)/g;
-      let jm;
-      while ((jm = jsonRe.exec(block)) !== null) {
-        const callLine = lineOfIndex(content, start + jm.index);
+      for (const call of findJsonCalls(block)) {
+        const callLine = lineOfIndex(content, start + call.index);
         if (responseLine === null) responseLine = callLine;
-        for (const entry of splitTopLevel(jm[1])) {
-          const t = entry.trim();
-          if (!t) continue;
-          const km = /^([A-Za-z_$][\w$]*)\s*(?::\s*([\s\S]+))?$/.exec(t);
-          if (!km) continue;
-          fields.set(km[1], { expr: (km[2] ?? km[1]).trim(), line: callLine });
+        for (const entry of splitTopLevel(call.inner)) {
+          const parsed = parseFieldEntry(entry);
+          if (!parsed) continue;
+          fields.set(parsed.key, { expr: parsed.expr, line: callLine });
         }
       }
       const key = `${matches[i].method} ${matches[i].routePath}`;

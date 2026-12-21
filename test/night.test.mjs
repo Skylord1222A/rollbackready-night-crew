@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { runNightWatch } from '../src/core/night.js';
+import { bucketFindings } from '../src/core/report.js';
 import { FAKE_STRIPE_TEST_KEY } from '../src/seeded/cases.js';
 
 const projectRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -107,6 +108,26 @@ test('night shift: runs cycles in one process, kill/restart resumes exact next s
   assert.match(reportMd, /- Cycles: 2 \/ 2 planned/);
   assert.match(reportMd, new RegExp(`- Resumes: 1 \\(resume point|resume point\\(s\\): \\\`${killKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\\``));
   assert.match(reportMd, /- Redactions: [1-9]\d* /);
+
+  const reportJson = JSON.parse(fs.readFileSync(path.join(runDir, 'report.json'), 'utf8'));
+  const bucketIds = [
+    ...reportJson.buckets.fixed,
+    ...reportJson.buckets.blocked,
+    ...reportJson.buckets.needsHuman,
+  ];
+  assert.equal(new Set(bucketIds).size, bucketIds.length, 'each finding appears in at most one bucket');
+  assert.ok(!/C:[\\/]/i.test(reportMd), 'report.md uses repo-relative paths, not absolute Windows paths');
+  assert.ok(!/C:[\\/]/i.test(JSON.stringify(reportJson)), 'report.json uses repo-relative paths');
+  assert.ok(!reportMd.includes(projectRoot), 'report.md does not contain the absolute project root');
+  const syntheticBuckets = bucketFindings([
+    { id: 'duplicate', verdict: 'REVIEW', tirionPatches: [{ status: 'verified' }] },
+    { id: 'duplicate', verdict: 'BLOCKED' },
+  ]);
+  assert.deepEqual(
+    [...syntheticBuckets.fixed, ...syntheticBuckets.blocked, ...syntheticBuckets.needsHuman].map((f) => f.id),
+    ['duplicate'],
+    'bucketFindings deduplicates by finding id across buckets',
+  );
 
   const log = fs.readFileSync(path.join(runDir, 'run.log'), 'utf8');
   const logLines = log.trim().split(/\r?\n/);

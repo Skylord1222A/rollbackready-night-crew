@@ -1,5 +1,28 @@
 import { makeFinding } from '../core/findings.js';
-import { collapse, isCodePath, isTestPath } from '../core/text.js';
+import { collapse, isCodePath, isSpace, isTestPath, isWordChar, skipSpaces } from '../core/text.js';
+
+function isEnvNameStart(ch) {
+  return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch === '_';
+}
+
+function isEnvNameChar(ch) {
+  return isEnvNameStart(ch) || (ch >= '0' && ch <= '9');
+}
+
+function parseEnvLine(line) {
+  let i = 0;
+  if (line.startsWith('export') && isSpace(line[6])) {
+    i = skipSpaces(line, 6);
+  }
+  const nameStart = i;
+  if (!isEnvNameStart(line[i])) return null;
+  i += 1;
+  while (i < line.length && isEnvNameChar(line[i])) i += 1;
+  const name = line.slice(nameStart, i);
+  i = skipSpaces(line, i);
+  if (line[i] !== '=') return null;
+  return { name, value: line.slice(i + 1).trimStart() };
+}
 
 export function parseEnvExample(content) {
   const map = new Map();
@@ -7,8 +30,8 @@ export function parseEnvExample(content) {
   lines.forEach((raw, index) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
-    if (m) map.set(m[1], { value: m[2], line: index + 1 });
+    const parsed = parseEnvLine(line);
+    if (parsed) map.set(parsed.name, { value: parsed.value, line: index + 1 });
   });
   return map;
 }
@@ -51,26 +74,72 @@ export function pairRenames(prevOnly, nextOnly) {
   return pairs;
 }
 
+function isUpperEnvStart(ch) {
+  return ch >= 'A' && ch <= 'Z';
+}
+
+function isUpperEnvChar(ch) {
+  return isUpperEnvStart(ch) || (ch >= '0' && ch <= '9') || ch === '_';
+}
+
+function upperEnvNameAt(line, start) {
+  if (!isUpperEnvStart(line[start])) return null;
+  let end = start + 1;
+  while (end < line.length && isUpperEnvChar(line[end])) end += 1;
+  if (end < line.length && isWordChar(line[end])) return null;
+  return { name: line.slice(start, end), end };
+}
+
+function hasFallbackAfter(line, end) {
+  const rest = line.slice(end).trimStart();
+  return rest.startsWith('||') || rest.startsWith('??');
+}
+
+function scanEnvLine(line) {
+  const hits = [];
+  for (const prefix of ['process.env.', 'import.meta.env.']) {
+    let from = 0;
+    while (from < line.length) {
+      const idx = line.indexOf(prefix, from);
+      if (idx === -1) break;
+      const before = line[idx - 1];
+      if (before === undefined || !isWordChar(before)) {
+        const parsed = upperEnvNameAt(line, idx + prefix.length);
+        if (parsed) hits.push({ envVar: parsed.name, end: parsed.end });
+      }
+      from = idx + prefix.length;
+    }
+  }
+  const bracketPrefix = 'process.env[';
+  let from = 0;
+  while (from < line.length) {
+    const idx = line.indexOf(bracketPrefix, from);
+    if (idx === -1) break;
+    const before = line[idx - 1];
+    if (before === undefined || !isWordChar(before)) {
+      let i = skipSpaces(line, idx + bracketPrefix.length);
+      const quote = line[i];
+      if (quote === "'" || quote === '"') {
+        const parsed = upperEnvNameAt(line, i + 1);
+        if (parsed && line[parsed.end] === quote) {
+          i = skipSpaces(line, parsed.end + 1);
+          if (line[i] === ']') hits.push({ envVar: parsed.name, end: i + 1 });
+        }
+      }
+    }
+    from = idx + bracketPrefix.length;
+  }
+  return hits.map((hit) => ({ envVar: hit.envVar, lineText: line, hasFallback: hasFallbackAfter(line, hit.end) }));
+}
+
 export function scanEnvUsages(files) {
   const usages = [];
-  const patterns = [
-    /\bprocess\.env\.([A-Z][A-Z0-9_]*)\b/g,
-    /\bprocess\.env\[\s*['"]([A-Z][A-Z0-9_]*)['"]\s*\]/g,
-    /\bimport\.meta\.env\.([A-Z][A-Z0-9_]*)\b/g,
-  ];
   for (const [file, content] of files) {
     if (!isCodePath(file) || isTestPath(file)) continue;
     const lines = content.split('\n');
     for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i];
-      for (const re of patterns) {
-        re.lastIndex = 0;
-        let m;
-        while ((m = re.exec(line)) !== null) {
-          const rest = line.slice(m.index + m[0].length);
-          const hasFallback = /^\s*(\|\||\?\?)/.test(rest);
-          usages.push({ envVar: m[1], file, line: i + 1, lineText: line, hasFallback });
-        }
+      for (const hit of scanEnvLine(lines[i])) {
+        usages.push({ ...hit, file, line: i + 1 });
       }
     }
   }
@@ -118,7 +187,7 @@ export function runEnvCheck({ previous, proposed }) {
   const nextOnly = [...nextEnv.keys()].filter((n) => !prevEnv.has(n));
   const renames = pairRenames(prevOnly, nextOnly);
 
-  for (const envVar of [...byVar.keys()].sort()) {
+  for (const envVar of [...byVar.keys()].sort((a, b) => a.localeCompare(b))) {
     if (nextEnv.has(envVar)) continue;
     const sites = byVar.get(envVar);
     const hasFallback = sites.every((s) => s.hasFallback);

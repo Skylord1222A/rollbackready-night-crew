@@ -1,16 +1,24 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { loadSnapshot, writeSnapshot } from './snapshot.js';
+import { loadSnapshot } from './snapshot.js';
 import { snapshotDigest, nowIso } from './hash.js';
 import { CHECK_NAMES, runCheck } from '../checks/index.js';
 import { assess } from './risk.js';
-import { overallVerdict, bannerFor } from './findings.js';
+import { overallVerdict } from './findings.js';
 import { Redactor } from './redact.js';
 import { CheckpointLedger, RunLogger, createRunDir } from './ledger.js';
-import { Tirion, applyPatchToDir, quarantinePatch } from './tirion.js';
+import { Tirion } from './tirion.js';
 import { Verifier } from './verifier.js';
-import { computeConfidenceScore, bucketFindings, renderReport } from './report.js';
+import {
+  computeConfidenceScore,
+  bucketFindings,
+  renderReport,
+  repoRelativePath,
+  relativizeFindingPaths,
+  buildReportSummary,
+} from './report.js';
+import { createStageRunner } from './stage.js';
+import { verifyDraftPatches } from './patchVerify.js';
 import { createOmegaAdapter } from '../omega/adapter.js';
 
 export function snapshotFromObject(obj) {
@@ -56,31 +64,12 @@ export async function runNightShift(options = {}) {
     omega: omega.describe(),
   });
 
-  let resumePointRecorded = false;
-
-  async function runStage(check, stage, fn) {
-    const key = ledger.key(check, stage);
-    const done = ledger.getStep(check, stage);
-    if (done) {
-      logger.info(`skip ${key} (checkpointed)`);
-      return done.result;
-    }
-    // On a resumed run, the first non-completed stage is the exact resume point.
-    if (ledger.state.resumes > 0 && !resumePointRecorded) {
-      ledger.markResumePoint(check, stage);
-      resumePointRecorded = true;
-    }
-    ledger.recordStart(check, stage);
-    logger.info(`start ${key}`);
-    if (killAt && killAt === key) {
-      logger.info(`kill hook: terminating process at ${key}`);
-      process.kill(process.pid, 'SIGKILL');
-    }
-    const result = await fn();
-    ledger.recordComplete(check, stage, result);
-    logger.info(`done ${key}`);
-    return result;
-  }
+  const runStage = createStageRunner({
+    ledger,
+    logger,
+    resumeCount: ledger.state.resumes,
+    killAt,
+  });
 
   const perCheck = new Map();
 
@@ -135,74 +124,26 @@ export async function runNightShift(options = {}) {
           findings.push({ ...finding, testsStatus: 'not_run', sonarStatus: 'not_run' });
           continue;
         }
-        const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), `rollbackready-${runId}-${check}-`));
-        try {
-          writeSnapshot(proposed.files, sandbox);
-          let applyOk = true;
-          let applyReason = null;
-          for (const patch of patches) {
-            const res = applyPatchToDir(patch, sandbox);
-            if (!res.applied) {
-              applyOk = false;
-              applyReason = res.reason;
-              break;
-            }
-          }
-          let verification;
-          if (!applyOk) {
-            verification = {
-              tests: { status: 'not_run', reason: `patch did not apply: ${applyReason}` },
-              sonar: { status: 'not_run', reason: 'not run — patch did not apply' },
-              accepted: false,
-            };
-          } else {
-            verification = await verifier.verify(sandbox);
-          }
-          const accepted = Boolean(verification.accepted);
-          const updatedPatches = patches.map((p) => ({
-            ...p,
-            applied: applyOk,
-            status: accepted ? 'verified' : 'quarantined',
-          }));
-          let updatedFinding = {
-            ...finding,
-            tirionPatches: updatedPatches,
-            tirionPatch: updatedPatches[0] ?? null,
-            testsStatus: verification.tests.status,
-            sonarStatus: verification.sonar.status,
-            verification: {
-              accepted,
-              tests: verification.tests.status,
-              sonar: verification.sonar.status,
-            },
-          };
-          if (!accepted) {
-            // Roll back the sandbox copy to the pristine proposed snapshot, then quarantine the draft.
-            writeSnapshot(proposed.files, sandbox);
-            for (const patch of updatedPatches) {
-              const quarantineFile = quarantinePatch({ runDir, patch, verification, redactor });
-              quarantined.push({
-                patchId: patch.id,
-                findingId: finding.id,
-                file: patch.file,
-                quarantineFile,
-                rolledBack: true,
-              });
-            }
-            updatedFinding = { ...updatedFinding, rolledBack: true };
-            logger.warn(
-              `verifier rejected draft fix for ${finding.id}; quarantined and rolled back`,
-              { tests: verification.tests.status, sonar: verification.sonar.status },
-            );
-          } else {
-            logger.info(
-              `verifier accepted draft fix for ${finding.id} (tests ${verification.tests.status}, Sonar ${verification.sonar.status}) — draft only, no auto-merge`,
-            );
-          }
-          findings.push(updatedFinding);
-        } finally {
-          fs.rmSync(sandbox, { recursive: true, force: true });
-        }
+        const { updatedFinding } = await verifyDraftPatches({
+          finding,
+          patches,
+          proposedFiles: proposed.files,
+          verifier,
+          runDir,
+          redactor,
+          logger,
+          namespace: `${runId}-${check}`,
+          onQuarantine: ({ patch, quarantineFile }) => {
+            quarantined.push({
+              patchId: patch.id,
+              findingId: finding.id,
+              file: patch.file,
+              quarantineFile,
+              rolledBack: true,
+            });
+          },
+        });
+        findings.push(updatedFinding);
       }
       return { findings, quarantined };
     });
@@ -225,6 +166,7 @@ export async function runNightShift(options = {}) {
   const safeFindings = redactor.deep(allFindingsRaw);
   const safeInsufficient = redactor.deep(insufficientEvidence);
 
+  const baseDir = process.cwd();
   const reportResult = await runStage('all', 'report', async () => {
     const scoreInfo = computeConfidenceScore({
       findings: safeFindings,
@@ -235,13 +177,14 @@ export async function runNightShift(options = {}) {
     const createdMs = Date.parse(ledger.state.createdAt);
     const durationMs = Date.now() - (Number.isFinite(createdMs) ? createdMs : startedAt);
     const redactions = redactor.count;
+    const reportFindings = safeFindings.map((finding) => relativizeFindingPaths(finding, baseDir));
     const reportMarkdown = redactor.text(
       renderReport({
         repo,
         commit,
         runId,
         verdict,
-        findings: safeFindings,
+        findings: reportFindings,
         insufficientEvidence: safeInsufficient,
         duplicatesRemoved,
         scoreInfo,
@@ -253,7 +196,7 @@ export async function runNightShift(options = {}) {
         checksRun: CHECK_NAMES,
         sonarLink: verifier.sonarLink,
         sonarMode: verifier.sonarGate.mode,
-        runDir,
+        runDir: repoRelativePath(baseDir, runDir),
         startedAt: ledger.state.startedAt,
         endedAt: nowIso(),
         cycles: 1,
@@ -262,37 +205,15 @@ export async function runNightShift(options = {}) {
     );
     const reportFile = path.join(runDir, 'report.md');
     fs.writeFileSync(reportFile, reportMarkdown, 'utf8');
-    const summary = {
+    const summary = buildReportSummary({
+      baseDir,
       repo,
       commit,
       runId,
       verdict,
-      banner: bannerFor(verdict),
-      score: scoreInfo.score,
       scoreInfo,
-      buckets: {
-        fixed: buckets.fixed.map((f) => f.id),
-        blocked: buckets.blocked.map((f) => f.id),
-        needsHuman: buckets.needsHuman.map((f) => f.id),
-      },
-      findings: safeFindings.map((f) => ({
-        id: f.id,
-        check: f.check,
-        verdict: f.verdict,
-        title: f.title,
-        file: f.file,
-        line: f.line,
-        testsStatus: f.testsStatus,
-        sonarStatus: f.sonarStatus,
-        rolledBack: Boolean(f.rolledBack),
-        tirionPatches: (f.tirionPatches ?? []).map((p) => ({
-          id: p.id,
-          status: p.status,
-          draft: p.draft,
-          patchFile: p.patchFile,
-          file: p.file,
-        })),
-      })),
+      buckets,
+      findings: safeFindings,
       insufficientEvidence: safeInsufficient,
       duplicatesRemoved,
       quarantined,
@@ -307,7 +228,7 @@ export async function runNightShift(options = {}) {
       reportFile,
       logFile: logger.logFile,
       ledgerFile: ledger.file,
-    };
+    });
     const summaryFile = path.join(runDir, 'report.json');
     fs.writeFileSync(summaryFile, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
     await omega.rememberRun({
@@ -318,10 +239,10 @@ export async function runNightShift(options = {}) {
       score: scoreInfo.score,
       findingIds: safeFindings.map((f) => f.id),
     });
-    return { ...summary, summaryFile };
+    return { ...summary, summaryFile: repoRelativePath(baseDir, summaryFile) };
   });
 
-  const reportMarkdown = fs.readFileSync(reportResult.reportFile, 'utf8');
+  const reportMarkdown = fs.readFileSync(path.join(runDir, 'report.md'), 'utf8');
   logger.info(`verdict: ${reportResult.banner} (${reportResult.verdict}) — Rollback Confidence Score ${reportResult.score}/100`, {
     report: reportResult.reportFile,
   });
