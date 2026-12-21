@@ -28,7 +28,7 @@ jobs:
       - name: Run tests with lcov coverage
         run: |
           mkdir -p coverage
-          node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info test/
+          node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info "test/*.test.mjs"
 
       - name: SonarQube Cloud scan
         uses: SonarSource/sonarqube-scan-action@v6
