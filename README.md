@@ -197,7 +197,7 @@ npm test        # node --test test/
 
 Plus two meta-tests: the seeded suite covers all 12 required cases, and only allowed `@future-agi/omega-*` packages are imported (never `@omega` scope).
 
-**Last local run:** 15 tests, 15 pass, 0 fail, exit code `0` (≈201 s total, dominated by Omega imports in case 11's two CLI spawns).
+**Last local run:** 16 tests, 16 pass, 0 fail, exit code `0` (dominated by Omega imports in case 11's two CLI spawns and the night-shift test).
 
 > On Windows, the tests spawn `node --test` inside sandbox copies; if your shell sandbox blocks child processes (`spawn EPERM`), run the suite outside the sandbox.
 
