@@ -10,7 +10,8 @@
   "scripts": {
     "test": "node --test test/",
     "demo": "node src/cli.js seeded --case case-04-env-renamed",
-    "check": "node src/cli.js check"
+    "check": "node src/cli.js check",
+    "night": "node src/cli.js night"
   },
   "dependencies": {
     "@future-agi/omega-core": "^1.8.3",

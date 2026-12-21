@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { runNightShift, snapshotFromObject } from './core/loop.js';
+import { runNightWatch } from './core/night.js';
 import { Verifier } from './core/verifier.js';
 import { createStubSonarGate } from './core/sonarGate.js';
 import { getSeededCase, SEEDED_CASES } from './seeded/cases.js';
@@ -33,6 +34,8 @@ function usage() {
     '  node src/cli.js check --repo <name> --commit <sha> --previous <dir|git-ref> --proposed <dir|git-ref> [--runs-dir <dir>] [--run-dir <dir>] [--json] [--quiet]',
     '  node src/cli.js seeded --case <case-id> [--runs-dir <dir>] [--run-dir <dir>] [--json] [--quiet]',
     '  node src/cli.js seeded --list',
+    '  node src/cli.js night --hours 6 --interval-minutes 15 [--run-id <id>] [--runs-dir <dir>] [--json] [--quiet]',
+    '  node src/cli.js night --minutes 3 --interval-minutes 1 [--run-id <id>] [--runs-dir <dir>] [--json] [--quiet]',
     '',
     'Verdict first: SAFE / REVIEW / BLOCKED. Exit code 0 = run completed, 1 = error.',
   ].join('\n');
@@ -77,6 +80,31 @@ async function main() {
       verifier,
       runsDir: args['runs-dir'],
       runDir: args['run-dir'] ?? null,
+      echo: !args.quiet,
+    });
+    printResult(result, args);
+    return 0;
+  }
+
+  if (command === 'night') {
+    const hours = args.hours !== undefined ? Number(args.hours) : 0;
+    const minutes = args.minutes !== undefined ? Number(args.minutes) : 0;
+    const intervalMinutes = args['interval-minutes'] !== undefined ? Number(args['interval-minutes']) : 15;
+    if (!(hours > 0) && !(minutes > 0)) {
+      process.stderr.write('night requires --hours <n> or --minutes <n> (e.g. --hours 6 --interval-minutes 15)\n');
+      return 1;
+    }
+    if (!(intervalMinutes > 0)) {
+      process.stderr.write('night requires --interval-minutes <n> to be positive\n');
+      return 1;
+    }
+    const result = await runNightWatch({
+      hours,
+      minutes,
+      intervalMinutes,
+      runId: args['run-id'] ?? null,
+      runsDir: args['runs-dir'] ?? process.env.ROLLBACKREADY_RUNS_DIR ?? 'runs',
+      projectRoot: process.cwd(),
       echo: !args.quiet,
     });
     printResult(result, args);

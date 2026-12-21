@@ -49,7 +49,7 @@ export class RunLogger {
 }
 
 export class CheckpointLedger {
-  constructor(runDir, { repo, commit, redactor = null }) {
+  constructor(runDir, { repo, commit, redactor = null, init = null }) {
     this.file = path.join(runDir, 'ledger.json');
     this.repo = repo;
     this.commit = commit;
@@ -64,6 +64,7 @@ export class CheckpointLedger {
       resumePoints: [],
       steps: [],
       events: [],
+      ...(init ?? {}),
     };
     this.load();
   }

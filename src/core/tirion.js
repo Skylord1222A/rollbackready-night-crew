@@ -16,8 +16,9 @@ function unifiedDiff(file, edits) {
   return `${out.join('\n')}\n`;
 }
 
-export function makePatch({ findingId, check, file, summary, edits }) {
-  const id = `patch-${check}-${shortHash(`${findingId}:${file}:${edits.map((e) => `${e.line}:${e.after}`).join('|')}`, 10)}`;
+export function makePatch({ findingId, check, file, summary, edits, namespace = '' }) {
+  const ns = namespace ? `${namespace}|` : '';
+  const id = `patch-${check}-${shortHash(`${ns}${findingId}:${file}:${edits.map((e) => `${e.line}:${e.after}`).join('|')}`, 10)}`;
   return {
     id,
     findingId,
@@ -112,19 +113,20 @@ function identifiersResolvable(expr, fileText) {
 // Tirion: drafts fixes only. It never edits the source snapshot and never merges.
 // BLOCKED findings are never auto-fixed (human approval + expand-and-contract plan).
 export class Tirion {
-  constructor({ runDir, redactor, logger = null }) {
+  constructor({ runDir, redactor, logger = null, namespace = '' }) {
     this.patchesDir = path.join(runDir, 'patches');
     this.redactor = redactor;
     this.logger = logger;
+    this.namespace = namespace;
   }
 
-  draft(finding, proposedFiles) {
+  draft(finding, proposedFiles, namespace = this.namespace) {
     if (finding.verdict === 'BLOCKED') return null;
     const meta = finding.meta ?? {};
     let patch = null;
-    if (meta.kind === 'env_renamed') patch = this.draftEnvRename(finding, proposedFiles, meta);
-    else if (meta.kind === 'flag_removed_still_checked') patch = this.draftFlagRemoval(finding, proposedFiles, meta);
-    else if (meta.kind === 'field_removed') patch = this.draftFieldRestore(finding, proposedFiles, meta);
+    if (meta.kind === 'env_renamed') patch = this.draftEnvRename(finding, proposedFiles, meta, namespace);
+    else if (meta.kind === 'flag_removed_still_checked') patch = this.draftFlagRemoval(finding, proposedFiles, meta, namespace);
+    else if (meta.kind === 'field_removed') patch = this.draftFieldRestore(finding, proposedFiles, meta, namespace);
     if (!patch) return null;
     patch.summary = this.redactor.text(patch.summary);
     patch.unifiedDiff = this.redactor.text(patch.unifiedDiff);
@@ -135,7 +137,7 @@ export class Tirion {
     return patch;
   }
 
-  draftEnvRename(finding, proposedFiles, meta) {
+  draftEnvRename(finding, proposedFiles, meta, namespace = this.namespace) {
     const fileText = proposedFiles.get(meta.sites[0]?.file ?? finding.file);
     if (!fileText) return null;
     const edits = [];
@@ -154,10 +156,11 @@ export class Tirion {
       file: meta.sites[0].file,
       summary: `Draft: update stale consumer(s) from ${meta.envVar} to ${meta.newEnvVar} (draft only, no auto-merge)`,
       edits,
+      namespace,
     });
   }
 
-  draftFlagRemoval(finding, proposedFiles, meta) {
+  draftFlagRemoval(finding, proposedFiles, meta, namespace = this.namespace) {
     const edits = [];
     for (const site of meta.sites) {
       const content = proposedFiles.get(site.file);
@@ -174,10 +177,11 @@ export class Tirion {
       file: meta.sites[0].file,
       summary: `Draft: replace removed flag check ${meta.flag} with previous default ${meta.previousDefault} (draft only, no auto-merge)`,
       edits,
+      namespace,
     });
   }
 
-  draftFieldRestore(finding, proposedFiles, meta) {
+  draftFieldRestore(finding, proposedFiles, meta, namespace = this.namespace) {
     const content = proposedFiles.get(meta.responseFile);
     if (!content) return null;
     if (!identifiersResolvable(meta.previousExpr, content)) return null;
@@ -201,6 +205,7 @@ export class Tirion {
       file: meta.responseFile,
       summary: `Draft: restore removed response field ${meta.field} on ${meta.method} ${meta.routePath} (draft only, no auto-merge)`,
       edits: [{ line: meta.responseLine, before, after }],
+      namespace,
     });
   }
 }

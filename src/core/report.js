@@ -102,6 +102,10 @@ export function renderReport({
   sonarLink = null,
   sonarMode = 'unconfigured',
   runDir = '',
+  startedAt = null,
+  endedAt = null,
+  cycles = null,
+  cyclesPlanned = null,
 }) {
   const banner = bannerFor(verdict);
   const { formula, substitution } = scoreFormulaText(scoreInfo);
@@ -162,7 +166,12 @@ export function renderReport({
   lines.push('---');
   lines.push('## Shift proof');
   lines.push('');
+  if (startedAt) lines.push(`- Start: ${startedAt}`);
+  if (endedAt) lines.push(`- End: ${endedAt}`);
   lines.push(`- Duration: ${formatDuration(durationMs)}`);
+  if (cycles !== null) {
+    lines.push(`- Cycles: ${cycles}${cyclesPlanned !== null ? ` / ${cyclesPlanned} planned` : ''}`);
+  }
   lines.push(
     `- Resumes: ${resumes}${resumePoints.length > 0 ? ` (resume point(s): ${resumePoints.map((p) => `\`${p}\``).join(', ')})` : ''}`,
   );

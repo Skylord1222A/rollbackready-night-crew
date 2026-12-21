@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadSnapshot, writeSnapshot } from './snapshot.js';
-import { snapshotDigest } from './hash.js';
+import { snapshotDigest, nowIso } from './hash.js';
 import { CHECK_NAMES, runCheck } from '../checks/index.js';
 import { assess } from './risk.js';
 import { overallVerdict, bannerFor } from './findings.js';
@@ -254,6 +254,10 @@ export async function runNightShift(options = {}) {
         sonarLink: verifier.sonarLink,
         sonarMode: verifier.sonarGate.mode,
         runDir,
+        startedAt: ledger.state.startedAt,
+        endedAt: nowIso(),
+        cycles: 1,
+        cyclesPlanned: 1,
       }),
     );
     const reportFile = path.join(runDir, 'report.md');

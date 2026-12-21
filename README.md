@@ -131,10 +131,27 @@ node src/cli.js seeded --list
 node src/cli.js seeded --case case-01-drop-column
 node src/cli.js seeded --case case-11-kill-resume --run-dir runs/demo-run
 node src/cli.js check --repo my-saas --commit abc123 --previous <dir|git-ref> --proposed <dir|git-ref>
+node src/cli.js night --hours 6 --interval-minutes 15 --run-id night-6h
+node src/cli.js night --minutes 3 --interval-minutes 1 --run-id night-dryrun
 ```
 
-Options: `--runs-dir <dir>`, `--run-dir <dir>`, `--json`, `--quiet`.
+Options: `--runs-dir <dir>`, `--run-dir <dir>`, `--json`, `--quiet`. `night` also takes `--hours` or `--minutes`, `--interval-minutes` (default 15) and `--run-id` (reuse the same id to resume a killed run).
 Exit code `0` = run completed, `1` = error.
+
+### Unattended Night Shift (`night`)
+
+One long-lived CLI process imports Omega once (avoiding the 45–65 s cold start per cycle) and repeats the full Scanner → Risk → Tirion → Verifier loop for the whole shift:
+
+- every cycle re-scans the **12 seeded cases** plus a **check of this repo against itself** (repo snapshot vs itself, excluding `src/seeded/` in-memory fixtures and test files);
+- every line appended to `runs/<run-id>/run.log` is ISO-timestamped; `runs/<run-id>/ledger.json` is checkpointed after each finding/case/cycle;
+- findings and patches are deduplicated by `repo:commit:finding` / deterministic patch id, so repeat cycles create **zero duplicate findings/patches** and log the duplicate counts;
+- `BLOCKED` findings are never auto-fixed; patches are drafts only; secrets are redacted before logs, ledger, quarantine and report;
+- each cycle step is checkpointed (`night:<run-id>:cycle-<n>:<case-id>`), so killing the process mid-run and restarting with the same `--run-id` skips completed cycles/steps, logs the exact resume point, and continues with no duplicates;
+- at shift end a morning report is written to `runs/<run-id>/report.md` (+ `report.json`) with the verdict banner, Rollback Confidence Score, Fixed/Blocked/Needs Human buckets, and a shift-proof footer (start, end, duration, cycles, resumes).
+
+Kill hook for demos/tests: `ROLLBACKREADY_KILL_AT=night:<run-id>:cycle-<n>:<case-id>` terminates the process at that step (abrupt kill, no cleanup). Restart with the same `--run-id` and without the kill hook to resume.
+
+> Do not start the real 6h run from an agent sandbox; the user runs `node src/cli.js night --hours 6 --interval-minutes 15` from PowerShell.
 
 ### 3-minute pull-plug demo
 
