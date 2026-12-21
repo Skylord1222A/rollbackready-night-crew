@@ -10,6 +10,8 @@
 
 Built for **WeMakeDevs Night Shift**.
 
+**License:** MIT — see [LICENSE](LICENSE).
+
 ---
 
 ## Who it is for
@@ -57,6 +59,7 @@ Omega Scanner (4 deterministic checks)
 
 - **BLOCKED findings are never auto-fixed.** They carry a human-approval requirement and an expand-and-contract plan (expand the schema/API first, migrate, contract later).
 - **Tirion** writes patches under `runs/<timestamp>-<repo>/patches/` — drafts only. RollbackReady never merges, never pushes, never deploys to production.
+- **No `tirion` CLI is invoked at runtime.** "Tirion" here is the in-process patch-drafting module `src/core/tirion.js`; the only child processes the runtime spawns are `git` (snapshot/HEAD lookups, by absolute path) and `node --test` (verifier).
 - **Verifier** copies the proposed snapshot to a temp sandbox, applies the draft patch there, runs `node --test` (when test files exist) and queries the SonarQube quality gate read-only. A fix is accepted only when tests pass **and** the Sonar gate passes. If tests are missing or Sonar is unconfigured, the status is `not_run` and the fix is **not** accepted — missing evidence is never treated as passed.
 - Failed fixes are quarantined under `runs/<timestamp>-<repo>/quarantine/` and the sandbox is restored to the pristine proposed snapshot.
 
@@ -213,7 +216,7 @@ Plus two meta-tests: the seeded suite covers all 12 required cases, and only all
 - **Snapshot ingestion:** `check` loads a directory or a git ref via `git ls-tree`/`git show`; the seeded cases use in-memory fixture snapshots, not real repositories.
 - **Omega memory is in-process** (`InMemoryMemoryStore`); it is not persisted across processes beyond the ledger files on disk.
 - **Cold start:** Omega core/SDK imports take ~45–65 s per CLI process on this machine; the check logic itself takes milliseconds.
-- **The 6h+ unattended Night Shift run has not been started yet** (explicitly out of scope for this step).
+- **The 6h unattended Night Shift run is complete:** 360 minutes, 24/24 cycles, 0 resumes — morning report at [`evidence/night-shift-run/report.md`](evidence/night-shift-run/report.md).
 
 ---
 

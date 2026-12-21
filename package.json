@@ -2,6 +2,7 @@
   "name": "rollbackready-night-crew",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "RollbackReady — Night Crew: Know if you can undo tonight's deploy before 3am.",
   "engines": {
