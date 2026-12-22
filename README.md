@@ -23,6 +23,20 @@ Built for **WeMakeDevs Night Shift**.
 
 ---
 
+## What developers told us
+
+We asked 5 developers who deploy to production whether they would leave RollbackReady running overnight, and what would stop them trusting it. Honest result: 1 yes, 4 conditional or no.
+
+- Solo indie / full-stack dev: yes, if setup is under 2 minutes as a GitHub Action or webhook and it needs no live production database password. Wants the exact migration file and line behind any verdict, not a vague report.
+- Senior backend engineer (startup, fast deploys): read-only trial in a PR/Slack channel first. Biggest risk is false positives — a dropped column is often fine after expand-and-contract, and a tool that screams BLOCKED on normal migrations gets muted. No production env/flag access.
+- DevOps / platform engineer (mid-size fintech): staging or mirror repo with read-only tokens only, never the production repo without a security review. Static checks miss backfills and webhook changes, so a SAFE verdict must never read as a guarantee.
+- Tech lead (agency / client projects): wants it at PR time, before merge — an overnight verdict after a 7pm deploy is too late. Trust needs deterministic checks first (SQL/env diff), AI only summarising.
+- Backend dev (high-traffic SaaS): no — CI already blocks destructive migrations and checks flags at PR time. Would try a deterministic CLI/GitHub Action that runs on PR open with zero external storage.
+
+What we took from this: deterministic checks with file-and-line evidence, read-only by design, no production access, SAFE is not a guarantee, and a PR-time mode is the clear next step after the overnight night crew. This is feedback from prospective users, not adoption or revenue.
+
+---
+
 ## What it does — exactly 4 deterministic checks
 
 No scope creep: no Kubernetes, no cloud, no Postgres simulation, no OpenAPI, no webhook scope.
@@ -203,6 +217,22 @@ Plus two meta-tests: the seeded suite covers all 12 required cases, and only all
 **Last local run:** 16 tests, 16 pass, 0 fail, exit code `0` (dominated by Omega imports in case 11's two CLI spawns and the night-shift test).
 
 > On Windows, the tests spawn `node --test` inside sandbox copies; if your shell sandbox blocks child processes (`spawn EPERM`), run the suite outside the sandbox.
+
+---
+
+## Real-repo proof — settleflow-stellar
+
+The check also ran against a real repository (not seeded fixtures): [settleflow-stellar](https://github.com/Skylord1222A/settleflow-stellar), previous `97fa0341aaf5769bda6a2a8133df6618dfeaf90d` (scaffold, earliest commit) vs proposed `c8069c5f091c6f35154a694dc43cf5ac50e3ca71` (latest). The repo's 9-commit history contains no removal/rename pair for the four checks, so the earliest-vs-latest fallback was used.
+
+Command (run with the working directory inside a read-only settleflow-stellar clone, because git refs resolve against the working directory; run artifacts redirected into this repo's gitignored `runs/`; absolute local paths redacted):
+
+```powershell
+node <rollbackready-night-crew>/src/cli.js check --repo settleflow-stellar --commit c8069c5f091c6f35154a694dc43cf5ac50e3ca71 --previous 97fa034 --proposed c8069c5 --run-dir runs/real-repo-check-settleflow-stellar
+```
+
+**Honest verdict: `BLOCKED` — DO NOT DEPLOY** (Rollback Confidence Score 60/100). One finding: `NODE_ENV` is read at `server/config.js:52` but never declared in `.env.example` — a genuine env-drift catch on a real repo, not a planted change. The other repo was read-only throughout (local clone; nothing edited, nothing pushed).
+
+Full report: [`evidence/real-repo-check/report.md`](evidence/real-repo-check/report.md).
 
 ---
 
