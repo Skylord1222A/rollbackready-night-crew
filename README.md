@@ -43,7 +43,7 @@ Four clicks, nothing to install:
 | 2 | Pull-plug demo | kill mid-run → restart resumes the exact step, **Resumes: 1**, zero duplicate findings | seeded (case 11; asserted end-to-end by the test suite) |
 | 3 | Tests | **16/16 pass, exit code 0** (`npm test`) | seeded suite + 2 meta-tests |
 | 4 | Seeded cases | 12 required cases (13 fixtures incl. the 10b Sonar variant) | seeded |
-| 5 | Sonar gate | **GREEN** — rechecked 2026-12-22 via the SonarCloud API; coverage on new code **87.4%** (gate threshold 80%) | real |
+| 5 | Sonar gate | **GREEN** — rechecked 2026-12-22 via the SonarCloud API; coverage on new code **87.5%** (gate threshold 80%) | real |
 | 6 | Real repos checked | **6 repos**, earliest vs latest default-branch commit; **2 of 6 had a rollback-risk finding** (2 BLOCKED, 0 REVIEW, 4 SAFE) | real |
 | 7 | Developer feedback | 5 replies: **1 yes / 4 conditional-no** | real — feedback is not adoption |
 
