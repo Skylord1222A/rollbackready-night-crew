@@ -180,13 +180,13 @@ node src/cli.js seeded --case case-01-drop-column
 node src/cli.js seeded --case case-04-env-renamed
 
 # 3. Kill mid-run, then resume the exact step with zero duplicates
-$env:ROLLBACKREADY_KILL_AT = 'demo:abc123:env:verify'
+$env:ROLLBACKREADY_KILL_AT = 'seeded-11:seed11commit:env:verify'
 node src/cli.js seeded --case case-11-kill-resume --run-dir runs/demo-resume
 $env:ROLLBACKREADY_KILL_AT = ''
 node src/cli.js seeded --case case-11-kill-resume --run-dir runs/demo-resume
 ```
 
-> Note: each CLI invocation pays the Omega cold-import cost (~45–65 s), so keep the live demo to two or three invocations. The seeded test for case 11 shows the kill/resume sequence end to end.
+> Note: each CLI invocation pays the Omega cold-import cost (~45–65 s), so keep the live demo to two or three invocations. Use a fresh `--run-dir` for each demo attempt; reusing a completed run dir skips straight to done. The seeded test for case 11 shows the kill/resume sequence end to end.
 
 ---
 
