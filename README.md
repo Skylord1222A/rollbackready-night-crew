@@ -25,6 +25,16 @@ Four clicks, nothing to install:
 
 ---
 
+## How Tirion and Omega were used
+
+- **Tirion was the main build tool** for this repo — the [demo](https://youtu.be/oO_dGSBuxtI) shows it building the project and fixing the Sonar gate findings during development.
+- **At runtime, "Tirion" is a deterministic in-process module**, `src/core/tirion.js`: it drafts patch files from the finding evidence. **No `tirion` CLI is called at runtime** — an unattended 6h night shift cannot depend on an interactive agent being available at 3am. The only child processes the runtime spawns are `git` and `node --test`.
+- **BLOCKED findings are never auto-fixed.** Tirion drafts fixes only for SAFE/REVIEW findings, and they stay drafts — never auto-merged, never pushed, never deployed. BLOCKED findings carry a human-approval requirement and an expand-and-contract plan instead.
+- **Omega packages** provide the deterministic backbone: run/record **ids** (`@future-agi/omega-core`), **evidence scoring** (`@future-agi/omega-sdk` — completeness of the evidence block behind each finding), and **memory** (`@future-agi/omega-memory` — in-process finding/run memory with idempotent writes). No AI model decides a verdict.
+- **SonarQube gates this repo** (SonarCloud, read-only quality-gate query); it also gates every drafted fix in the verifier — a patch is accepted only when tests pass **and** the unmodified Sonar gate passes.
+
+---
+
 ## Proof — true numbers only
 
 | # | Proof | Result | Seeded or real |
@@ -57,6 +67,12 @@ Top findings, by repo (file + line in the checked repo):
 - **settleflow-stellar (BLOCKED):** `NODE_ENV` read at `server/config.js:52` but never declared in `.env.example` — a genuine env-drift catch, not a planted change.
 - **hackathon-starter (BLOCKED):** 7 env-drift findings — `NODE_ENV` at `app.js:425`, `RATE_LIMIT_GLOBAL` at `app.js:42`, `RATE_LIMIT_STRICT` at `app.js:43`, `RATE_LIMIT_LOGIN` at `app.js:44` (all BLOCKED), plus `OPENSHIFT_NODEJS_IP`/`OPENSHIFT_NODEJS_PORT`/`PORT` (REVIEW) — genuine catches on 12 years of real history.
 - **fixflow-ai, boqguard, express-ts-api-starter, api-nodejs (SAFE):** 0 findings; all 4 checks ran with complete evidence. Published as-is.
+
+How to read these verdicts honestly:
+
+- **Sonar was `not_run` for the other people's repos** — they have no Sonar project configured for these runs. `not_run` is **missing evidence, never passed**: no fix could be accepted as verified for them, and the SAFE verdicts rest solely on the four deterministic checks.
+- **The `NODE_ENV` BLOCKED findings are a conservative env-drift rule, not proof that boot would fail**: the variable is read in code but not declared in `.env.example`, so a rollback could hit an undeclared environment variable at boot. It is flagged BLOCKED to force a human look, not a claim of certain failure.
+- **Four checks only — this is not a comprehensive rollback analysis.** The four deterministic checks (migration, env, API, flag) are intentionally narrow; anything unmodeled (backfills, webhook changes, dynamic construction, infra config) is out of scope. SAFE means those four checks passed — it is not a guarantee.
 
 Each evidence report records the repo link, both full SHAs, verdict, score, top findings with file+line, and credit. Market line, measured only: **Checked 6 real repos read-only, earliest vs latest commit: 2 of 6 had a rollback-risk finding.**
 
