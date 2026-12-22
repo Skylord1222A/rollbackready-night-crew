@@ -14,24 +14,83 @@ Built for **WeMakeDevs Night Shift**.
 
 ---
 
+## Judge in 30 seconds
+
+Four clicks, nothing to install:
+
+1. **Demo (3 minutes):** https://youtu.be/oO_dGSBuxtI
+2. **Morning report** from the genuine 6h night shift: [`evidence/night-shift-run/report.md`](evidence/night-shift-run/report.md)
+3. **Sonar gate** (SonarCloud — rechecked GREEN on 2026-12-22 via the read-only API): https://sonarcloud.io/project/overview?id=Skylord1222A_rollbackready-night-crew
+4. **6h run record** (machine-readable shift proof — duration, cycles, resumes): [`evidence/night-shift-run/report.json`](evidence/night-shift-run/report.json) — the raw run log path is recorded in the report's shift-proof footer (gitignored `runs/` directory)
+
+---
+
+## Proof — true numbers only
+
+| # | Proof | Result | Seeded or real |
+|---|-------|--------|----------------|
+| 1 | Genuine 6h night shift | **360 minutes, 24/24 cycles, 0 resumes** in that run | real run (each cycle re-scans the seeded cases + a self-check of this repo) |
+| 2 | Pull-plug demo | kill mid-run → restart resumes the exact step, **Resumes: 1**, zero duplicate findings | seeded (case 11; asserted end-to-end by the test suite) |
+| 3 | Tests | **16/16 pass, exit code 0** (`npm test`) | seeded suite + 2 meta-tests |
+| 4 | Seeded cases | 12 required cases (13 fixtures incl. the 10b Sonar variant) | seeded |
+| 5 | Sonar gate | **GREEN** — rechecked 2026-12-22 via the SonarCloud API; coverage on new code **87.4%** (gate threshold 80%) | real |
+| 6 | Real repos checked | **6 repos**, earliest vs latest default-branch commit; **2 of 6 had a rollback-risk finding** (2 BLOCKED, 0 REVIEW, 4 SAFE) | real |
+| 7 | Developer feedback | 5 replies: **1 yes / 4 conditional-no** | real — feedback is not adoption |
+
+---
+
+## Real-repo proof — every verdict published, including SAFE
+
+All checks ran read-only against real repositories (local clones in temp directories outside this repo; nothing edited, no PRs, no pushes). No findings were planted.
+
+| Repo | Mine/other | Commits compared (earliest → latest, default branch) | Verdict | Score | Evidence |
+|------|-----------|------------------------------------------------------|---------|-------|----------|
+| [settleflow-stellar](https://github.com/Skylord1222A/settleflow-stellar) | mine | `97fa0341` → `c8069c5f` (main, 9 commits) | **BLOCKED** | 60/100 | [`report`](evidence/real-repo-check/report.md) |
+| [fixflow-ai](https://github.com/Skylord1222A/fixflow-ai) | mine | `b6857205` → `c019ceff` (main) | SAFE | 100/100 | [`report`](evidence/real-repos/fixflow-ai/report.md) |
+| [boqguard](https://github.com/Skylord1222A/boqguard) | mine | `3483028d` → `d5ccb470` (main) | SAFE | 100/100 | [`report`](evidence/real-repos/boqguard/report.md) |
+| [sahat/hackathon-starter](https://github.com/sahat/hackathon-starter) | other | `7a80dfe1` → `45829bbb` (master, 3,187 commits) | **BLOCKED** | 0/100 | [`report`](evidence/real-repos/hackathon-starter/report.md) |
+| [nikhilpktcr/express-ts-api-starter](https://github.com/nikhilpktcr/express-ts-api-starter) | other | `1ace620d` → `72ff9c87` (main) | SAFE | 100/100 | [`report`](evidence/real-repos/express-ts-api-starter/report.md) |
+| [ViniciusSavianDeArruda/API-node.js](https://github.com/ViniciusSavianDeArruda/API-node.js) | other | `ee08ac92` → `9a4b8a94` (main) | SAFE | 100/100 | [`report`](evidence/real-repos/api-nodejs/report.md) |
+
+Top findings, by repo (file + line in the checked repo):
+
+- **settleflow-stellar (BLOCKED):** `NODE_ENV` read at `server/config.js:52` but never declared in `.env.example` — a genuine env-drift catch, not a planted change.
+- **hackathon-starter (BLOCKED):** 7 env-drift findings — `NODE_ENV` at `app.js:425`, `RATE_LIMIT_GLOBAL` at `app.js:42`, `RATE_LIMIT_STRICT` at `app.js:43`, `RATE_LIMIT_LOGIN` at `app.js:44` (all BLOCKED), plus `OPENSHIFT_NODEJS_IP`/`OPENSHIFT_NODEJS_PORT`/`PORT` (REVIEW) — genuine catches on 12 years of real history.
+- **fixflow-ai, boqguard, express-ts-api-starter, api-nodejs (SAFE):** 0 findings; all 4 checks ran with complete evidence. Published as-is.
+
+Each evidence report records the repo link, both full SHAs, verdict, score, top findings with file+line, and credit. Market line, measured only: **Checked 6 real repos read-only, earliest vs latest commit: 2 of 6 had a rollback-risk finding.**
+
+---
+
 ## Who it is for
 
 - **Customer:** platform / SRE and SaaS teams deploying daily.
 - **Buyer:** Head of Engineering / Platform Lead.
-- **Revenue hypothesis (unvalidated):** $29 / repo / month. There are **no users, no revenue, no testimonials and no partnerships** — this is a hypothesis to be tested, not a claim.
-- **Distribution later:** GitHub App / CI check, morning report. Nothing of that is built here (no webhook or app scope).
+
+### How it would make money (hypothesis, unvalidated)
+No users and no revenue yet. Pricing to test, anchored on what the 5 developers below asked for (PR-time, read-only, under-2-minute setup, no production access):
+- Free: open-source CLI, seeded + local checks, morning report. This is what exists today.
+- Team — $29/repo/month: GitHub App / CI check on every PR, verdict + file-and-line evidence in the PR, BLOCKED never auto-fixed.
+- Platform — $99/repo/month: multi-repo night crew, Slack morning report, audit log of verdicts and human approvals.
+One prevented 3am rollback failure pays for a year: value = (incidents avoided per year) x (engineers paged x hours x loaded cost + downtime minutes x cost per minute). We claim no incident numbers yet — a pilot measures false-positive rate and verdict accuracy first.
+
+### Distribution (next step, not built)
+1. GitHub Marketplace GitHub Action (free CLI) — where the feedback devs said they would try it.
+2. PR-time check as the paid wedge; overnight night crew as the platform tier.
+3. Pilot: 3-5 teams, read-only on public/staging repos, 2 weeks, success = verdicts they agree with and zero BLOCKED false alarms on expand-and-contract migrations.
+Nothing above is built or sold today; it is the stated next step, not a claim.
 
 ---
 
 ## What developers told us
 
-We asked 5 developers who deploy to production whether they would leave RollbackReady running overnight, and what would stop them trusting it. Honest result: 1 yes, 4 conditional or no.
+We asked 5 developers who deploy to production whether they would leave RollbackReady running overnight, and what would stop them trusting it. Honest result: **1 yes, 4 conditional or no**.
 
-- Solo indie / full-stack dev: yes, if setup is under 2 minutes as a GitHub Action or webhook and it needs no live production database password. Wants the exact migration file and line behind any verdict, not a vague report.
-- Senior backend engineer (startup, fast deploys): read-only trial in a PR/Slack channel first. Biggest risk is false positives — a dropped column is often fine after expand-and-contract, and a tool that screams BLOCKED on normal migrations gets muted. No production env/flag access.
-- DevOps / platform engineer (mid-size fintech): staging or mirror repo with read-only tokens only, never the production repo without a security review. Static checks miss backfills and webhook changes, so a SAFE verdict must never read as a guarantee.
-- Tech lead (agency / client projects): wants it at PR time, before merge — an overnight verdict after a 7pm deploy is too late. Trust needs deterministic checks first (SQL/env diff), AI only summarising.
-- Backend dev (high-traffic SaaS): no — CI already blocks destructive migrations and checks flags at PR time. Would try a deterministic CLI/GitHub Action that runs on PR open with zero external storage.
+- **Solo indie / full-stack dev — yes**, if setup is under 2 minutes (GitHub Action or webhook) and it needs no live production database password. Wants the exact migration file and line behind any verdict.
+- **Senior backend engineer (startup) — conditional:** read-only trial in a PR/Slack channel first; biggest risk is false positives (a dropped column is often fine after expand-and-contract). No production env/flag access.
+- **DevOps / platform engineer (fintech) — conditional:** staging or mirror repo with read-only tokens only; a SAFE verdict must never read as a guarantee.
+- **Tech lead (agency) — conditional:** wants it at PR time, before merge; trust needs deterministic checks first, AI only summarising.
+- **Backend dev (high-traffic SaaS) — no:** CI already blocks destructive migrations. Would try a deterministic CLI/GitHub Action at PR open with zero external storage.
 
 What we took from this: deterministic checks with file-and-line evidence, read-only by design, no production access, SAFE is not a guarantee, and a PR-time mode is the clear next step after the overnight night crew. This is feedback from prospective users, not adoption or revenue.
 
@@ -220,22 +279,6 @@ Plus two meta-tests: the seeded suite covers all 12 required cases, and only all
 
 ---
 
-## Real-repo proof — settleflow-stellar
-
-The check also ran against a real repository (not seeded fixtures): [settleflow-stellar](https://github.com/Skylord1222A/settleflow-stellar), previous `97fa0341aaf5769bda6a2a8133df6618dfeaf90d` (scaffold, earliest commit) vs proposed `c8069c5f091c6f35154a694dc43cf5ac50e3ca71` (latest). The repo's 9-commit history contains no removal/rename pair for the four checks, so the earliest-vs-latest fallback was used.
-
-Command (run with the working directory inside a read-only settleflow-stellar clone, because git refs resolve against the working directory; run artifacts redirected into this repo's gitignored `runs/`; absolute local paths redacted):
-
-```powershell
-node <rollbackready-night-crew>/src/cli.js check --repo settleflow-stellar --commit c8069c5f091c6f35154a694dc43cf5ac50e3ca71 --previous 97fa034 --proposed c8069c5 --run-dir runs/real-repo-check-settleflow-stellar
-```
-
-**Honest verdict: `BLOCKED` — DO NOT DEPLOY** (Rollback Confidence Score 60/100). One finding: `NODE_ENV` is read at `server/config.js:52` but never declared in `.env.example` — a genuine env-drift catch on a real repo, not a planted change. The other repo was read-only throughout (local clone; nothing edited, nothing pushed).
-
-Full report: [`evidence/real-repo-check/report.md`](evidence/real-repo-check/report.md).
-
----
-
 ## Tools used
 
 Built with Tirion (main build tool) and Omega agents, gated by SonarQube Cloud. Other AI tools used for planning, review and demo preparation: Muse. Runtime checks are deterministic; no AI controls deploys.
@@ -252,7 +295,7 @@ Built with Tirion (main build tool) and Omega agents, gated by SonarQube Cloud. 
 - **Snapshot ingestion:** `check` loads a directory or a git ref via `git ls-tree`/`git show`; the seeded cases use in-memory fixture snapshots, not real repositories.
 - **Omega memory is in-process** (`InMemoryMemoryStore`); it is not persisted across processes beyond the ledger files on disk.
 - **Cold start:** Omega core/SDK imports take ~45–65 s per CLI process on this machine; the check logic itself takes milliseconds.
-- **The 6h unattended Night Shift run is complete:** 360 minutes, 24/24 cycles, 0 resumes — morning report at [`evidence/night-shift-run/report.md`](evidence/night-shift-run/report.md).
+- **The 6h unattended Night Shift run is complete:** 360 minutes, 24/24 cycles, 0 resumes — morning report at [`evidence/night-shift-run/report.md`](evidence/night-shift-run/report.md). The real-repo results live in the [real-repo proof table](#real-repo-proof--every-verdict-published-including-safe) above.
 
 ---
 
