@@ -236,6 +236,12 @@ Full report: [`evidence/real-repo-check/report.md`](evidence/real-repo-check/rep
 
 ---
 
+## Tools used
+
+Built with Tirion (main build tool) and Omega agents, gated by SonarQube Cloud. Other AI tools used for planning, review and demo preparation: Muse. Runtime checks are deterministic; no AI controls deploys.
+
+---
+
 ## Honest limits
 
 - **Deterministic pattern checks, not full parsers.** The four checks use line-oriented regex/heuristic analysis of snapshot files (SQL migration files, `.env.example`, route/response definitions, flag config). They are intentionally narrow and will miss indirect or dynamically constructed cases.
